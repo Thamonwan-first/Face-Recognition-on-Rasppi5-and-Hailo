@@ -1,27 +1,26 @@
 import React from 'react';
 import { NavLink, useNavigate } from 'react-router-dom';
+import { useAuth } from '../AuthContext';
 
 export default function Sidebar() {
   const navigate = useNavigate();
-
-  let currentUser = { username: 'admin', role: 'admin', permissions: ['*'] };
-  try {
-    const stored = localStorage.getItem('user');
-    if (stored) currentUser = JSON.parse(stored);
-  } catch (e) {
-    // fallback
-  }
+  const { user: currentUser, logout } = useAuth();
+  const displayUser = currentUser || { username: '', role: 'viewer', permissions: [] };
 
   const hasPerm = (key) => {
-    if (currentUser.role === 'admin') return true;
-    if (!currentUser.permissions || !Array.isArray(currentUser.permissions)) return false;
-    return currentUser.permissions.includes(key) || currentUser.permissions.includes('*');
+    if (displayUser.role === 'admin') return true;
+    if (!displayUser.permissions || !Array.isArray(displayUser.permissions)) return false;
+    return displayUser.permissions.includes(key) || displayUser.permissions.includes('*');
   };
 
-  const handleLogout = () => {
-    localStorage.removeItem('token');
-    localStorage.removeItem('user');
-    navigate('/login');
+  const handleLogout = async () => {
+    try {
+      await logout();
+    } catch (err) {
+      console.error('Failed to revoke session during logout:', err);
+    } finally {
+      navigate('/login');
+    }
   };
 
   return (
@@ -84,7 +83,7 @@ export default function Sidebar() {
                 width: '32px',
                 height: '32px',
                 borderRadius: '50%',
-                background: currentUser.role === 'admin' ? '#0984e3' : '#636e72',
+                background: displayUser.role === 'admin' ? '#0984e3' : '#636e72',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
@@ -94,7 +93,7 @@ export default function Sidebar() {
                 flexShrink: 0,
               }}
             >
-              {currentUser.username ? currentUser.username.charAt(0).toUpperCase() : 'A'}
+              {displayUser.username ? displayUser.username.charAt(0).toUpperCase() : 'A'}
             </div>
             <div style={{ overflow: 'hidden' }}>
               <div
@@ -106,19 +105,19 @@ export default function Sidebar() {
                   textOverflow: 'ellipsis',
                   overflow: 'hidden',
                 }}
-                title={currentUser.username}
+                title={displayUser.username}
               >
-                {currentUser.username || 'admin'}
+                {displayUser.username || 'admin'}
               </div>
               <div
                 style={{
                   fontSize: '0.74rem',
-                  color: currentUser.role === 'admin' ? '#2ed573' : '#70a1ff',
+                  color: displayUser.role === 'admin' ? '#2ed573' : '#70a1ff',
                   fontWeight: 500,
                   marginTop: '2px',
                 }}
               >
-                {currentUser.role === 'admin' ? 'ผู้ดูแลระบบสูงสุด' : 'ผู้ใช้งานแดชบอร์ด'}
+                {displayUser.role === 'admin' ? 'ผู้ดูแลระบบสูงสุด' : 'ผู้ใช้งานแดชบอร์ด'}
               </div>
             </div>
           </div>

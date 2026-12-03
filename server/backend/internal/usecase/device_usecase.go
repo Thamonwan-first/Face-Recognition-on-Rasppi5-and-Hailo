@@ -11,16 +11,16 @@ import (
 	"time"
 
 	"attendance-backend/internal/entity"
-	"attendance-backend/internal/ports"
-	"attendance-backend/internal/pkg/hasher"
+	"attendance-backend/internal/repository"
+	"attendance-backend/internal/infrastructure/auth/hasher"
 )
 
 type DeviceUseCase struct {
-	deviceRepo ports.DeviceRepository
-	auditRepo  ports.AuditRepository
+	deviceRepo repository.DeviceRepository
+	auditRepo  repository.AuditRepository
 }
 
-func NewDeviceUseCase(deviceRepo ports.DeviceRepository, auditRepo ports.AuditRepository) *DeviceUseCase {
+func NewDeviceUseCase(deviceRepo repository.DeviceRepository, auditRepo repository.AuditRepository) *DeviceUseCase {
 	return &DeviceUseCase{
 		deviceRepo: deviceRepo,
 		auditRepo:  auditRepo,

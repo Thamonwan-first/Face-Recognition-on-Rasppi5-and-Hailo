@@ -29,8 +29,8 @@ export default function SettingsPage() {
     work_start_time: '08:30',
     work_end_time: '17:30',
     min_work_hours: 8.0,
-    debounce_seconds: 60,
-    recognition_threshold: 0.65,
+    debounce_seconds: 5,
+    recognition_threshold: 0.52,
   });
   const [systemSuccess, setSystemSuccess] = useState('');
   const [systemError, setSystemError] = useState('');
@@ -58,8 +58,8 @@ export default function SettingsPage() {
         work_start_time: settings.work_start_time || '08:30',
         work_end_time: settings.work_end_time || '17:30',
         min_work_hours: settings.min_work_hours ?? 8.0,
-        debounce_seconds: settings.debounce_seconds ?? 60,
-        recognition_threshold: settings.recognition_threshold ?? 0.65,
+        debounce_seconds: settings.debounce_seconds ?? 5,
+        recognition_threshold: settings.recognition_threshold ?? 0.52,
       });
     }
   }, [settings]);
@@ -326,11 +326,14 @@ export default function SettingsPage() {
                     required
                   />
                   <span style={{ fontSize: '0.78rem', color: '#6b7280', marginTop: '0.25rem', display: 'block' }}>
-                    ค่าระหว่าง 0.50 - 0.70 (ค่ามาตรฐานคือ 0.65)
+                    ค่าระหว่าง 0.30 - 0.95 (ค่าเริ่มต้นคือ 0.52)
                   </span>
                 </div>
               </div>
             </div>
+            <p style={{ color: '#6b7280', fontSize: '0.82rem', margin: '0.75rem 0 0' }}>
+              เมื่อบันทึก ระบบจะส่งค่าไปยัง Kiosk ใน Heartbeat รอบถัดไป (ประมาณ 3 วินาทีเมื่อเชื่อมต่อ) และเครื่องจะเก็บค่าล่าสุดไว้ใช้ต่อเมื่อออฟไลน์
+            </p>
 
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.75rem' }}>
               <button

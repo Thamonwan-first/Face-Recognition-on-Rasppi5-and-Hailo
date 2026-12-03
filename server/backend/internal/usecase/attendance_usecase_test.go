@@ -2,6 +2,7 @@ package usecase_test
 
 import (
 	"context"
+	"sync"
 	"testing"
 	"time"
 
@@ -10,8 +11,9 @@ import (
 )
 
 type mockAttendanceRepo struct {
-	events []*entity.AttendanceEvent
-	pairs  []*entity.AttendancePair
+	events      []*entity.AttendanceEvent
+	pairs       []*entity.AttendancePair
+	failUnrecID string
 }
 
 func (m *mockAttendanceRepo) SaveEvent(ctx context.Context, event *entity.AttendanceEvent) error {
@@ -28,7 +30,7 @@ func (m *mockAttendanceRepo) GetEventByID(ctx context.Context, eventID string) (
 	return nil, entity.ErrNotFound
 }
 
-func (m *mockAttendanceRepo) ListEvents(ctx context.Context, limit int) ([]*entity.AttendanceEvent, error) {
+func (m *mockAttendanceRepo) ListEvents(ctx context.Context, startDate, endDate, userID, deviceID string, limit int) ([]*entity.AttendanceEvent, error) {
 	return m.events, nil
 }
 
@@ -98,6 +100,9 @@ func (m *mockAttendanceRepo) SaveEventAndPair(ctx context.Context, event *entity
 }
 
 func (m *mockAttendanceRepo) SaveUnrecognized(ctx context.Context, scan *entity.UnrecognizedScan) error {
+	if m.failUnrecID != "" && scan.ID == m.failUnrecID {
+		return entity.ErrInvalidInput
+	}
 	return nil
 }
 
@@ -525,5 +530,117 @@ func TestAttendanceUseCase_AbsentDetection(t *testing.T) {
 	}
 	if !foundAbsent {
 		t.Fatalf("expected user-absent to be included")
+	}
+}
+
+type concurrentMockAttendanceRepo struct {
+	mockAttendanceRepo
+	mu sync.Mutex
+}
+
+func (m *concurrentMockAttendanceRepo) GetEventByID(ctx context.Context, eventID string) (*entity.AttendanceEvent, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.mockAttendanceRepo.GetEventByID(ctx, eventID)
+}
+
+func (m *concurrentMockAttendanceRepo) FindLastPairByUserAndDate(ctx context.Context, userID, workDate string) (*entity.AttendancePair, error) {
+	m.mu.Lock()
+	pair, err := m.mockAttendanceRepo.FindLastPairByUserAndDate(ctx, userID, workDate)
+	var copyPair *entity.AttendancePair
+	if pair != nil {
+		cp := *pair
+		copyPair = &cp
+	}
+	m.mu.Unlock()
+
+	// Simulate real DB/network roundtrip latency between read and write
+	time.Sleep(15 * time.Millisecond)
+	return copyPair, err
+}
+
+func (m *concurrentMockAttendanceRepo) FindOpenPair(ctx context.Context, userID, workDate string) (*entity.AttendancePair, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.mockAttendanceRepo.FindOpenPair(ctx, userID, workDate)
+}
+
+func (m *concurrentMockAttendanceRepo) SaveEventAndPair(ctx context.Context, event *entity.AttendanceEvent, pair *entity.AttendancePair, isUpdate bool) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.mockAttendanceRepo.SaveEventAndPair(ctx, event, pair, isUpdate)
+}
+
+func TestAttendanceUseCase_ConcurrentProcessEvent_NoDuplicatePair(t *testing.T) {
+	repo := &concurrentMockAttendanceRepo{}
+	uc := usecase.NewAttendanceUseCase(repo)
+
+	loc := time.FixedZone("ICT", 7*3600)
+	t1 := time.Date(2026, 11, 5, 8, 1, 0, 0, loc).UTC()
+	t2 := time.Date(2026, 11, 5, 8, 1, 1, 0, loc).UTC()
+
+	ev1 := &entity.AttendanceEvent{
+		EventID:   "evt-concurrent-1",
+		UserID:    "user-race",
+		DeviceID:  "kiosk-01",
+		Direction: "AUTO",
+		CreatedAt: t1,
+	}
+	ev2 := &entity.AttendanceEvent{
+		EventID:   "evt-concurrent-2",
+		UserID:    "user-race",
+		DeviceID:  "kiosk-02",
+		Direction: "AUTO",
+		CreatedAt: t2,
+	}
+
+	var wg sync.WaitGroup
+	errs := make([]error, 2)
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		errs[0] = uc.ProcessEvent(context.Background(), ev1)
+	}()
+	go func() {
+		defer wg.Done()
+		errs[1] = uc.ProcessEvent(context.Background(), ev2)
+	}()
+	wg.Wait()
+
+	for i, err := range errs {
+		if err != nil {
+			t.Fatalf("goroutine %d failed: %v", i, err)
+		}
+	}
+
+	if len(repo.pairs) != 1 {
+		t.Fatalf("expected exactly 1 daily pair for user-race, got %d duplicate pairs", len(repo.pairs))
+	}
+	if repo.pairs[0].CheckInEventID == nil || repo.pairs[0].CheckOutEventID == nil {
+		t.Fatalf("expected both check-in and check-out to be recorded on the single pair, got in=%v out=%v",
+			repo.pairs[0].CheckInEventID, repo.pairs[0].CheckOutEventID)
+	}
+}
+
+func TestSyncUseCase_ProcessUnrecognizedScans_PartialFailure(t *testing.T) {
+	attRepo := &mockAttendanceRepo{failUnrecID: "unrec-fail"}
+	attUC := usecase.NewAttendanceUseCase(attRepo)
+	syncUC := usecase.NewSyncUseCase(nil, nil, attUC, nil)
+
+	scans := []*entity.UnrecognizedScan{
+		{ID: "unrec-ok-1", Confidence: 0.1},
+		{ID: "unrec-fail", Confidence: 0.2},
+		{ID: "unrec-ok-2", Confidence: 0.15},
+	}
+
+	syncedIDs, err := syncUC.ProcessUnrecognizedScans(context.Background(), "kiosk-01", scans)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(syncedIDs) != 2 {
+		t.Fatalf("expected 2 synced IDs, got %d (%v)", len(syncedIDs), syncedIDs)
+	}
+	if syncedIDs[0] != "unrec-ok-1" || syncedIDs[1] != "unrec-ok-2" {
+		t.Fatalf("unexpected synced IDs: %v", syncedIDs)
 	}
 }

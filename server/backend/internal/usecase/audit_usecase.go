@@ -4,14 +4,14 @@ import (
 	"context"
 
 	"attendance-backend/internal/entity"
-	"attendance-backend/internal/ports"
+	"attendance-backend/internal/repository"
 )
 
 type AuditUseCase struct {
-	auditRepo ports.AuditRepository
+	auditRepo repository.AuditRepository
 }
 
-func NewAuditUseCase(auditRepo ports.AuditRepository) *AuditUseCase {
+func NewAuditUseCase(auditRepo repository.AuditRepository) *AuditUseCase {
 	return &AuditUseCase{
 		auditRepo: auditRepo,
 	}

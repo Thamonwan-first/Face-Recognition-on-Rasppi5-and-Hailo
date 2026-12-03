@@ -7,16 +7,23 @@ import (
 	"time"
 
 	"attendance-backend/internal/entity"
-	"attendance-backend/internal/ports"
+	"attendance-backend/internal/repository"
+)
+
+const (
+	minDebounceSeconds      = 5
+	maxDebounceSeconds      = 600
+	minRecognitionThreshold = 0.30
+	maxRecognitionThreshold = 0.95
 )
 
 type SettingsUseCase struct {
-	settingsRepo ports.SettingsRepository
-	auditRepo    ports.AuditRepository
+	settingsRepo repository.SettingsRepository
+	auditRepo    repository.AuditRepository
 }
 
-func NewSettingsUseCase(settingsRepo ports.SettingsRepository, auditRepo ...ports.AuditRepository) *SettingsUseCase {
-	var aRepo ports.AuditRepository
+func NewSettingsUseCase(settingsRepo repository.SettingsRepository, auditRepo ...repository.AuditRepository) *SettingsUseCase {
+	var aRepo repository.AuditRepository
 	if len(auditRepo) > 0 {
 		aRepo = auditRepo[0]
 	}
@@ -40,11 +47,11 @@ func (uc *SettingsUseCase) Update(ctx context.Context, adminID string, s *entity
 	if s.MinWorkHours <= 0 {
 		s.MinWorkHours = 8.0
 	}
-	if s.DebounceSeconds <= 0 {
-		s.DebounceSeconds = 60
+	if s.DebounceSeconds < minDebounceSeconds || s.DebounceSeconds > maxDebounceSeconds {
+		return errors.New("debounce_seconds must be between 5 and 600")
 	}
-	if s.RecognitionThreshold <= 0 || s.RecognitionThreshold >= 1.0 {
-		s.RecognitionThreshold = 0.65
+	if s.RecognitionThreshold < minRecognitionThreshold || s.RecognitionThreshold > maxRecognitionThreshold {
+		return errors.New("recognition_threshold must be between 0.30 and 0.95")
 	}
 
 	if err := uc.settingsRepo.UpdateSettings(ctx, s); err != nil {

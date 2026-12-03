@@ -12,9 +12,11 @@ import MeetingsPage from './pages/MeetingsPage';
 import AuditPage from './pages/AuditPage';
 import AdminsPage from './pages/AdminsPage';
 import SettingsPage from './pages/SettingsPage';
+import { AuthProvider } from './AuthContext';
+import { useSessionActivity } from './hooks/useSessionActivity';
 
 function DashboardLayout() {
-  // Activate Server-Sent Events (SSE) for instant real-time data push
+  useSessionActivity();
   useRealtime();
 
   return (
@@ -38,7 +40,7 @@ function DashboardLayout() {
   );
 }
 
-export default function App() {
+function AppRoutes() {
   return (
     <Routes>
       <Route path="/login" element={<LoginPage />} />
@@ -48,5 +50,13 @@ export default function App() {
         <Route path="/*" element={<DashboardLayout />} />
       </Route>
     </Routes>
+  );
+}
+
+export default function App() {
+  return (
+    <AuthProvider>
+      <AppRoutes />
+    </AuthProvider>
   );
 }

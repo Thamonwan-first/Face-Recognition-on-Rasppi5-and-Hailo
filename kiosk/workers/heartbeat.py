@@ -1,7 +1,8 @@
 """
-Heartbeat Worker — reports device telemetry to Server every 60 seconds.
+Heartbeat Worker — reports device telemetry to Server every 3 seconds.
 Implements thread-isolated SQLite connection.
 """
+import sqlite3
 import time
 import logging
 import socket
@@ -9,7 +10,8 @@ import threading
 from pathlib import Path
 import requests
 
-from database import get_connection
+from database import get_connection, Database
+from http_utils import server_headers, server_url, ssl_verify
 from metrics import MetricsTracker
 
 logger = logging.getLogger(__name__)
@@ -74,8 +76,8 @@ class HeartbeatWorker:
                 time.sleep(0.5)
 
     def _send_heartbeat(self):
-        url = self.config.get_url("/sync/heartbeat") if hasattr(self.config, "get_url") else f"{self.config.server_url.rstrip('/')}/sync/heartbeat"
-        headers = self.config.get_headers() if hasattr(self.config, "get_headers") else {"X-API-Key": self.config.api_key, "Content-Type": "application/json"}
+        url = server_url(self.config, "/sync/heartbeat")
+        headers = server_headers(self.config)
 
         conn = self._get_connection()
         # Get latest sync version
@@ -95,12 +97,13 @@ class HeartbeatWorker:
         }
 
         try:
-            res = requests.post(url, json=payload, headers=headers, timeout=5, verify=getattr(self.config, 'ssl_verify', False))
+            res = requests.post(url, json=payload, headers=headers, timeout=5, verify=ssl_verify(self.config))
             if res.status_code == 200:
                 data = res.json()
                 server_time_str = data.get("server_time")
                 if server_time_str:
                     self._check_and_sync_time(server_time_str)
+                self._apply_server_recognition_settings(data)
                 if self.on_heartbeat_response and callable(self.on_heartbeat_response):
                     try:
                         self.on_heartbeat_response(data)
@@ -109,6 +112,46 @@ class HeartbeatWorker:
             logger.debug("Heartbeat sent successfully")
         except Exception as e:
             logger.debug("Heartbeat server unreachable: %s", e)
+
+    def _apply_server_recognition_settings(self, data):
+        settings = data.get("recognition_settings")
+        if settings is None:
+            return
+        if not isinstance(settings, dict):
+            logger.error("Heartbeat returned invalid recognition_settings: expected an object")
+            return
+
+        try:
+            threshold, debounce_seconds = self.config.validate_recognition_settings(
+                settings["recognition_threshold"],
+                settings["debounce_seconds"],
+            )
+        except (KeyError, TypeError, ValueError) as exc:
+            logger.error("Heartbeat returned invalid recognition settings: %s", exc)
+            return
+
+        values = {
+            "server_recognition_threshold": str(threshold),
+            "server_debounce_seconds": str(debounce_seconds),
+        }
+        try:
+            conn = self._get_connection()
+            Database(conn).set_sync_state_values(values)
+        except sqlite3.Error:
+            logger.exception("Could not persist server recognition settings; settings were not applied")
+            return
+
+        changed = (
+            self.config.recognition_threshold != threshold
+            or self.config.debounce_seconds != debounce_seconds
+        )
+        self.config.apply_recognition_settings(threshold, debounce_seconds)
+        if changed:
+            logger.info(
+                "Applied server recognition settings: threshold=%.2f debounce_seconds=%d",
+                threshold,
+                debounce_seconds,
+            )
 
     def _check_and_sync_time(self, server_time_str: str):
         """Check system time drift against Server and attempt sync if drifting > 5s."""

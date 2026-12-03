@@ -19,6 +19,7 @@ export default function AttendancePage() {
   const [endDate, setEndDate] = useState('');
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedDevice, setSelectedDevice] = useState('');
+  const [activeView, setActiveView] = useState('LOGS'); // 'LOGS' (ค่าเริ่มต้น: Log การสแกนทั้งหมด) | 'SUMMARY' (ข้อย่อย: สรุปเข้า-ออกรายวัน)
   const [statusFilter, setStatusFilter] = useState('ALL'); // 'ALL' | 'RECOGNIZED' | 'UNRECOGNIZED' | 'ABSENT'
   const [previewImage, setPreviewImage] = useState(null); // URL ภาพสำหรับ Modal ขยายรูป
 
@@ -81,6 +82,22 @@ export default function AttendancePage() {
       const query = params.toString() ? `?${params.toString()}` : '';
       return api.get(`/api/attendance/pairs${query}`);
     },
+    refetchInterval: 3000,
+  });
+
+  // 1.5 Fetch Raw Scan Events (Log การสแกนทั้งหมด ทุกครั้งที่แตะหน้า)
+  const { data: rawEvents, isLoading: isEventsLoading, error: eventsError } = useQuery({
+    queryKey: ['attendance_events', startDate, effectiveEnd, selectedDevice],
+    queryFn: () => {
+      const params = new URLSearchParams();
+      if (startDate) params.append('start', startDate);
+      if (effectiveEnd) params.append('end', effectiveEnd);
+      if (selectedDevice) params.append('device_id', selectedDevice);
+      params.append('limit', '500');
+      const query = params.toString() ? `?${params.toString()}` : '';
+      return api.get(`/api/attendance/events${query}`);
+    },
+    enabled: activeView === 'LOGS',
     refetchInterval: 3000,
   });
 
@@ -219,6 +236,17 @@ export default function AttendancePage() {
   const filteredAbsent = absentPairs.filter(
     (p) => matchesSearch(p.name) || matchesSearch(p.employee_id)
   );
+
+  const filteredEvents = (rawEvents || []).filter((ev) => {
+    if (!searchTerm) return true;
+    const term = searchTerm.toLowerCase();
+    const name = (ev.user_name || '').toLowerCase();
+    const empId = (ev.employee_id || '').toLowerCase();
+    const dept = (ev.department || '').toLowerCase();
+    const notes = (ev.notes || '').toLowerCase();
+    const dev = (ev.device_name || ev.device_id || '').toLowerCase();
+    return name.includes(term) || empId.includes(term) || dept.includes(term) || notes.includes(term) || dev.includes(term);
+  });
 
   // Handlers
   const handleOpenEdit = (pair) => {
@@ -547,167 +575,313 @@ export default function AttendancePage() {
   return (
     <div>
       {/* Header */}
-      <div className="page-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem' }}>
+      <div className="page-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem', marginBottom: '1rem' }}>
         <div>
-          <h1 className="page-title">การสแกนวันนี้</h1>
+          <h1 className="page-title">{activeView === 'LOGS' ? 'Log การสแกนทั้งหมด' : 'สรุปเวลาเข้า-ออกงาน'}</h1>
           <p style={{ color: 'var(--text-muted)', fontSize: '0.88rem', margin: '0.2rem 0 0' }}>
-            ติดตามการสแกนหน้าแบบเรียลไทม์ พร้อมตรวจสอบภาพสแกนจริงและจัดการผู้ที่ไม่พบใบหน้า
+            {activeView === 'LOGS'
+              ? 'บันทึกประวัติการสแกนหน้าทุกครั้งตามเวลาจริง (Real-time Scan Events) ไม่ว่าจะสแกนกี่ครั้งหรือที่ตู้ใด'
+              : 'รายงานสรุปเวลาเข้าแรก-ออกท้าย (First-In, Last-Out) และคำนวณชั่วโมงทำงานประจำวัน'}
           </p>
         </div>
         <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
-          <button
-            onClick={() => {
-              setAddForm({
-                user_id: '',
-                work_date: startDate || new Date().toISOString().slice(0, 10),
-                check_in_time: '08:30',
-                check_out_time: '17:30',
-                reason: '',
-              });
-              setFormError('');
-              setIsAddModalOpen(true);
-            }}
-            className="btn btn-primary"
-            style={{ background: '#2563eb', color: '#fff' }}
-          >
-            บันทึกเวลาแทน
-          </button>
+          {activeView === 'SUMMARY' && (
+            <>
+              <button
+                onClick={() => {
+                  setAddForm({
+                    user_id: '',
+                    work_date: startDate || new Date().toISOString().slice(0, 10),
+                    check_in_time: '08:30',
+                    check_out_time: '17:30',
+                    reason: '',
+                  });
+                  setFormError('');
+                  setIsAddModalOpen(true);
+                }}
+                className="btn btn-primary"
+                style={{ background: '#2563eb', color: '#fff' }}
+              >
+                บันทึกเวลาแทน
+              </button>
 
-          <button
-            onClick={handleExportExcel}
-            className="btn"
-            style={{
-              background: '#15803d',
-              color: '#ffffff',
-              border: 'none',
-              fontWeight: 600,
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '0.45rem',
-              boxShadow: '0 1px 2px rgba(0,0,0,0.06)',
-              cursor: 'pointer',
-            }}
-            title="ดาวน์โหลดรายงานสรุปเวลาทำงานเป็นไฟล์ Excel (.xls) จัดรูปแบบพร้อมเปิดใช้งานทันที"
-          >
-            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
-              <polyline points="14 2 14 8 20 8"></polyline>
-              <line x1="8" y1="13" x2="16" y2="13"></line>
-              <line x1="8" y1="17" x2="16" y2="17"></line>
-              <polyline points="10 9 9 9 8 9"></polyline>
-            </svg>
-            ส่งออก Excel (.xls)
-          </button>
+              <button
+                onClick={handleExportExcel}
+                className="btn"
+                style={{
+                  background: '#15803d',
+                  color: '#ffffff',
+                  border: 'none',
+                  fontWeight: 600,
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '0.45rem',
+                  boxShadow: '0 1px 2px rgba(0,0,0,0.06)',
+                  cursor: 'pointer',
+                }}
+                title="ดาวน์โหลดรายงานสรุปเวลาทำงานเป็นไฟล์ Excel (.xls) จัดรูปแบบพร้อมเปิดใช้งานทันที"
+              >
+                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+                  <polyline points="14 2 14 8 20 8"></polyline>
+                  <line x1="8" y1="13" x2="16" y2="13"></line>
+                  <line x1="8" y1="17" x2="16" y2="17"></line>
+                  <polyline points="10 9 9 9 8 9"></polyline>
+                </svg>
+                ส่งออก Excel (.xls)
+              </button>
 
-          <button
-            onClick={handleExportCSV}
-            className="btn"
-            style={{
-              background: '#ffffff',
-              border: '1px solid #d1d5db',
-              color: '#475569',
-              fontWeight: 500,
-              cursor: 'pointer',
-            }}
-            title="ดาวน์โหลดเป็นไฟล์ CSV (UTF-8)"
-          >
-            ส่งออก CSV
-          </button>
+              <button
+                onClick={handleExportCSV}
+                className="btn"
+                style={{
+                  background: '#ffffff',
+                  border: '1px solid #d1d5db',
+                  color: '#475569',
+                  fontWeight: 500,
+                  cursor: 'pointer',
+                }}
+                title="ดาวน์โหลดเป็นไฟล์ CSV (UTF-8)"
+              >
+                ส่งออก CSV
+              </button>
+            </>
+          )}
         </div>
       </div>
 
-      {/* 4 Summary / Filter Tab Buttons */}
+      {/* Main View Switcher: Log การสแกนทั้งหมด (Default) vs สรุปเข้า-ออกรายวัน (ข้อย่อย) */}
       <div
         style={{
-          display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))',
-          gap: '0.75rem',
+          display: 'flex',
+          gap: '0.5rem',
           marginBottom: '1.25rem',
+          background: '#f1f5f9',
+          padding: '0.35rem',
+          borderRadius: '10px',
+          width: 'fit-content',
         }}
       >
-        {/* ทั้งหมด */}
-        <div
-          onClick={() => setStatusFilter('ALL')}
+        <button
+          onClick={() => setActiveView('LOGS')}
           style={{
-            background: '#fff',
-            padding: '0.85rem 1.1rem',
-            borderRadius: '10px',
-            border: statusFilter === 'ALL' ? '2.5px solid #2563eb' : '1px solid #e5e7eb',
+            padding: '0.55rem 1.15rem',
+            borderRadius: '8px',
+            fontWeight: 700,
+            fontSize: '0.92rem',
+            border: 'none',
             cursor: 'pointer',
-            boxShadow: statusFilter === 'ALL' ? '0 2px 8px rgba(37,99,235,0.15)' : 'none',
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: '0.45rem',
+            background: activeView === 'LOGS' ? '#2563eb' : 'transparent',
+            color: activeView === 'LOGS' ? '#ffffff' : '#64748b',
+            boxShadow: activeView === 'LOGS' ? '0 1px 3px rgba(37,99,235,0.3)' : 'none',
             transition: 'all 0.15s ease',
           }}
         >
-          <div style={{ fontSize: '0.82rem', color: '#6b7280', fontWeight: 600 }}>ทั้งหมด</div>
-          <div style={{ fontSize: '1.5rem', fontWeight: 700, color: '#111827', marginTop: '0.15rem' }}>
-            {counts.total}
-          </div>
-        </div>
+          <span style={{ fontSize: '1.05rem' }}>📋</span> Log การสแกนทั้งหมด ({filteredEvents.length} ครั้ง)
+        </button>
 
-        {/* สแกนผ่าน */}
-        <div
-          onClick={() => setStatusFilter('RECOGNIZED')}
+        <button
+          onClick={() => setActiveView('SUMMARY')}
           style={{
-            background: '#fff',
-            padding: '0.85rem 1.1rem',
-            borderRadius: '10px',
-            border: statusFilter === 'RECOGNIZED' ? '2.5px solid #16a34a' : '1px solid #e5e7eb',
+            padding: '0.55rem 1.15rem',
+            borderRadius: '8px',
+            fontWeight: 700,
+            fontSize: '0.92rem',
+            border: 'none',
             cursor: 'pointer',
-            boxShadow: statusFilter === 'RECOGNIZED' ? '0 2px 8px rgba(22,163,74,0.15)' : 'none',
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: '0.45rem',
+            background: activeView === 'SUMMARY' ? '#2563eb' : 'transparent',
+            color: activeView === 'SUMMARY' ? '#ffffff' : '#64748b',
+            boxShadow: activeView === 'SUMMARY' ? '0 1px 3px rgba(37,99,235,0.3)' : 'none',
             transition: 'all 0.15s ease',
           }}
         >
-          <div style={{ fontSize: '0.82rem', color: '#16a34a', fontWeight: 600 }}>สแกนผ่าน</div>
-          <div style={{ fontSize: '1.5rem', fontWeight: 700, color: '#16a34a', marginTop: '0.15rem' }}>
-            {counts.recognized}
-          </div>
-        </div>
-
-        {/* ไม่พบใบหน้า */}
-        <div
-          onClick={() => setStatusFilter('UNRECOGNIZED')}
-          style={{
-            background: counts.unrecognized > 0 ? '#fffbeb' : '#fff',
-            padding: '0.85rem 1.1rem',
-            borderRadius: '10px',
-            border: statusFilter === 'UNRECOGNIZED' ? '2.5px solid #d97706' : counts.unrecognized > 0 ? '1.5px solid #fcd34d' : '1px solid #e5e7eb',
-            cursor: 'pointer',
-            boxShadow: statusFilter === 'UNRECOGNIZED' ? '0 2px 8px rgba(217,119,6,0.18)' : 'none',
-            transition: 'all 0.15s ease',
-          }}
-        >
-          <div style={{ fontSize: '0.82rem', color: '#b45309', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '0.3rem' }}>
-            <span>ไม่พบใบหน้า</span>
-            {counts.unrecognized > 0 && (
-              <span style={{ fontSize: '0.7rem', background: '#f59e0b', color: '#fff', padding: '1px 6px', borderRadius: '10px' }}>
-                รอตรวจสอบ
-              </span>
-            )}
-          </div>
-          <div style={{ fontSize: '1.5rem', fontWeight: 700, color: '#b45309', marginTop: '0.15rem' }}>
-            {counts.unrecognized}
-          </div>
-        </div>
-
-        {/* ยังไม่สแกน */}
-        <div
-          onClick={() => setStatusFilter('ABSENT')}
-          style={{
-            background: '#fff',
-            padding: '0.85rem 1.1rem',
-            borderRadius: '10px',
-            border: statusFilter === 'ABSENT' ? '2.5px solid #dc2626' : '1px solid #e5e7eb',
-            cursor: 'pointer',
-            boxShadow: statusFilter === 'ABSENT' ? '0 2px 8px rgba(220,38,38,0.15)' : 'none',
-            transition: 'all 0.15s ease',
-          }}
-        >
-          <div style={{ fontSize: '0.82rem', color: '#dc2626', fontWeight: 600 }}>ยังไม่สแกน</div>
-          <div style={{ fontSize: '1.5rem', fontWeight: 700, color: '#dc2626', marginTop: '0.15rem' }}>
-            {counts.absent}
-          </div>
-        </div>
+          <span style={{ fontSize: '1.05rem' }}>📊</span> สรุปเข้า-ออกรายวัน ({recognizedPairs.length} คน)
+        </button>
       </div>
+
+      {/* Stat Cards: ขึ้นอยู่กับมุมมองที่เลือก */}
+      {activeView === 'LOGS' ? (
+        <div
+          style={{
+            display: 'grid',
+            gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))',
+            gap: '0.75rem',
+            marginBottom: '1.25rem',
+          }}
+        >
+          {/* สแกนทั้งหมด */}
+          <div
+            style={{
+              background: '#fff',
+              padding: '0.85rem 1.1rem',
+              borderRadius: '10px',
+              border: '1.5px solid #2563eb',
+              boxShadow: '0 2px 6px rgba(37,99,235,0.1)',
+            }}
+          >
+            <div style={{ fontSize: '0.82rem', color: '#6b7280', fontWeight: 600 }}>Log การสแกนทั้งหมด</div>
+            <div style={{ fontSize: '1.5rem', fontWeight: 700, color: '#1d4ed8', marginTop: '0.15rem' }}>
+              {filteredEvents.length} <span style={{ fontSize: '0.85rem', fontWeight: 500, color: '#64748b' }}>ครั้ง</span>
+            </div>
+          </div>
+
+          {/* สแกนเข้า */}
+          <div
+            style={{
+              background: '#fff',
+              padding: '0.85rem 1.1rem',
+              borderRadius: '10px',
+              border: '1px solid #e5e7eb',
+            }}
+          >
+            <div style={{ fontSize: '0.82rem', color: '#16a34a', fontWeight: 600 }}>สแกนเข้า [IN]</div>
+            <div style={{ fontSize: '1.5rem', fontWeight: 700, color: '#16a34a', marginTop: '0.15rem' }}>
+              {filteredEvents.filter((e) => e.direction === 'IN').length} <span style={{ fontSize: '0.85rem', fontWeight: 500, color: '#64748b' }}>ครั้ง</span>
+            </div>
+          </div>
+
+          {/* สแกนออก */}
+          <div
+            style={{
+              background: '#fff',
+              padding: '0.85rem 1.1rem',
+              borderRadius: '10px',
+              border: '1px solid #e5e7eb',
+            }}
+          >
+            <div style={{ fontSize: '0.82rem', color: '#0284c7', fontWeight: 600 }}>สแกนออก [OUT]</div>
+            <div style={{ fontSize: '1.5rem', fontWeight: 700, color: '#0284c7', marginTop: '0.15rem' }}>
+              {filteredEvents.filter((e) => e.direction === 'OUT').length} <span style={{ fontSize: '0.85rem', fontWeight: 500, color: '#64748b' }}>ครั้ง</span>
+            </div>
+          </div>
+
+          {/* ไม่พบใบหน้า */}
+          <div
+            onClick={() => {
+              if (counts.unrecognized > 0) {
+                // scroll to unrecognized section
+              }
+            }}
+            style={{
+              background: counts.unrecognized > 0 ? '#fffbeb' : '#fff',
+              padding: '0.85rem 1.1rem',
+              borderRadius: '10px',
+              border: counts.unrecognized > 0 ? '1.5px solid #fcd34d' : '1px solid #e5e7eb',
+            }}
+          >
+            <div style={{ fontSize: '0.82rem', color: '#b45309', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '0.3rem' }}>
+              <span>ไม่พบใบหน้า</span>
+              {counts.unrecognized > 0 && (
+                <span style={{ fontSize: '0.7rem', background: '#f59e0b', color: '#fff', padding: '1px 6px', borderRadius: '10px' }}>
+                  รอตรวจสอบ
+                </span>
+              )}
+            </div>
+            <div style={{ fontSize: '1.5rem', fontWeight: 700, color: '#b45309', marginTop: '0.15rem' }}>
+              {counts.unrecognized} <span style={{ fontSize: '0.85rem', fontWeight: 500, color: '#92400e' }}>คน</span>
+            </div>
+          </div>
+        </div>
+      ) : (
+        /* 4 Summary / Filter Tab Buttons (สำหรับหน้าสรุป) */
+        <div
+          style={{
+            display: 'grid',
+            gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))',
+            gap: '0.75rem',
+            marginBottom: '1.25rem',
+          }}
+        >
+          {/* ทั้งหมด */}
+          <div
+            onClick={() => setStatusFilter('ALL')}
+            style={{
+              background: '#fff',
+              padding: '0.85rem 1.1rem',
+              borderRadius: '10px',
+              border: statusFilter === 'ALL' ? '2.5px solid #2563eb' : '1px solid #e5e7eb',
+              cursor: 'pointer',
+              boxShadow: statusFilter === 'ALL' ? '0 2px 8px rgba(37,99,235,0.15)' : 'none',
+              transition: 'all 0.15s ease',
+            }}
+          >
+            <div style={{ fontSize: '0.82rem', color: '#6b7280', fontWeight: 600 }}>ทั้งหมด</div>
+            <div style={{ fontSize: '1.5rem', fontWeight: 700, color: '#111827', marginTop: '0.15rem' }}>
+              {counts.total}
+            </div>
+          </div>
+
+          {/* สแกนผ่าน */}
+          <div
+            onClick={() => setStatusFilter('RECOGNIZED')}
+            style={{
+              background: '#fff',
+              padding: '0.85rem 1.1rem',
+              borderRadius: '10px',
+              border: statusFilter === 'RECOGNIZED' ? '2.5px solid #16a34a' : '1px solid #e5e7eb',
+              cursor: 'pointer',
+              boxShadow: statusFilter === 'RECOGNIZED' ? '0 2px 8px rgba(22,163,74,0.15)' : 'none',
+              transition: 'all 0.15s ease',
+            }}
+          >
+            <div style={{ fontSize: '0.82rem', color: '#16a34a', fontWeight: 600 }}>สแกนผ่าน</div>
+            <div style={{ fontSize: '1.5rem', fontWeight: 700, color: '#16a34a', marginTop: '0.15rem' }}>
+              {counts.recognized}
+            </div>
+          </div>
+
+          {/* ไม่พบใบหน้า */}
+          <div
+            onClick={() => setStatusFilter('UNRECOGNIZED')}
+            style={{
+              background: counts.unrecognized > 0 ? '#fffbeb' : '#fff',
+              padding: '0.85rem 1.1rem',
+              borderRadius: '10px',
+              border: statusFilter === 'UNRECOGNIZED' ? '2.5px solid #d97706' : counts.unrecognized > 0 ? '1.5px solid #fcd34d' : '1px solid #e5e7eb',
+              cursor: 'pointer',
+              boxShadow: statusFilter === 'UNRECOGNIZED' ? '0 2px 8px rgba(217,119,6,0.18)' : 'none',
+              transition: 'all 0.15s ease',
+            }}
+          >
+            <div style={{ fontSize: '0.82rem', color: '#b45309', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '0.3rem' }}>
+              <span>ไม่พบใบหน้า</span>
+              {counts.unrecognized > 0 && (
+                <span style={{ fontSize: '0.7rem', background: '#f59e0b', color: '#fff', padding: '1px 6px', borderRadius: '10px' }}>
+                  รอตรวจสอบ
+                </span>
+              )}
+            </div>
+            <div style={{ fontSize: '1.5rem', fontWeight: 700, color: '#b45309', marginTop: '0.15rem' }}>
+              {counts.unrecognized}
+            </div>
+          </div>
+
+          {/* ยังไม่สแกน */}
+          <div
+            onClick={() => setStatusFilter('ABSENT')}
+            style={{
+              background: '#fff',
+              padding: '0.85rem 1.1rem',
+              borderRadius: '10px',
+              border: statusFilter === 'ABSENT' ? '2.5px solid #dc2626' : '1px solid #e5e7eb',
+              cursor: 'pointer',
+              boxShadow: statusFilter === 'ABSENT' ? '0 2px 8px rgba(220,38,38,0.15)' : 'none',
+              transition: 'all 0.15s ease',
+            }}
+          >
+            <div style={{ fontSize: '0.82rem', color: '#dc2626', fontWeight: 600 }}>ยังไม่สแกน</div>
+            <div style={{ fontSize: '1.5rem', fontWeight: 700, color: '#dc2626', marginTop: '0.15rem' }}>
+              {counts.absent}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Date & Search Filters */}
       <div
@@ -791,18 +965,237 @@ export default function AttendancePage() {
       <div className="table-container" style={{ background: '#fff', borderRadius: '10px', overflow: 'hidden', border: '1px solid #e5e7eb' }}>
         <table className="data-table" style={{ width: '100%', borderCollapse: 'collapse' }}>
           <thead>
-            <tr style={{ background: '#f8fafc', borderBottom: '1.5px solid #e2e8f0', textAlign: 'left' }}>
-              <th style={{ padding: '0.85rem 0.75rem', width: '85px', textAlign: 'center' }}>รูปสแกนเข้า</th>
-              <th style={{ padding: '0.85rem 0.75rem', width: '85px', textAlign: 'center' }}>รูปสแกนออก</th>
-              <th style={{ padding: '0.85rem 1rem', width: '120px' }}>รหัสพนักงาน</th>
-              <th style={{ padding: '0.85rem 1rem', width: '180px' }}>ชื่อ-นามสกุล</th>
-              <th style={{ padding: '0.85rem 1rem', width: '100px' }}>เวลาเข้า</th>
-              <th style={{ padding: '0.85rem 1rem', width: '100px' }}>เวลาออก</th>
-              <th style={{ padding: '0.85rem 1rem', width: '160px' }}>หมายเหตุ</th>
-              <th style={{ padding: '0.85rem 1rem', width: '110px', textAlign: 'center' }}>จัดการ</th>
-            </tr>
+            {activeView === 'LOGS' ? (
+              <tr style={{ background: '#f8fafc', borderBottom: '1.5px solid #e2e8f0', textAlign: 'left' }}>
+                <th style={{ padding: '0.85rem 0.75rem', width: '80px', textAlign: 'center' }}>ภาพสแกน</th>
+                <th style={{ padding: '0.85rem 1rem', width: '130px' }}>เวลาสแกน</th>
+                <th style={{ padding: '0.85rem 1rem', width: '120px' }}>รหัสพนักงาน</th>
+                <th style={{ padding: '0.85rem 1rem', width: '200px' }}>ชื่อ-นามสกุล / แผนก</th>
+                <th style={{ padding: '0.85rem 1rem', width: '130px' }}>ทิศทาง</th>
+                <th style={{ padding: '0.85rem 1rem', width: '150px' }}>ตู้ / อุปกรณ์</th>
+                <th style={{ padding: '0.85rem 1rem', width: '90px', textAlign: 'center' }}>ความมั่นใจ</th>
+                <th style={{ padding: '0.85rem 1rem', width: '160px' }}>หมายเหตุ</th>
+              </tr>
+            ) : (
+              <tr style={{ background: '#f8fafc', borderBottom: '1.5px solid #e2e8f0', textAlign: 'left' }}>
+                <th style={{ padding: '0.85rem 0.75rem', width: '85px', textAlign: 'center' }}>รูปสแกนเข้า</th>
+                <th style={{ padding: '0.85rem 0.75rem', width: '85px', textAlign: 'center' }}>รูปสแกนออก</th>
+                <th style={{ padding: '0.85rem 1rem', width: '120px' }}>รหัสพนักงาน</th>
+                <th style={{ padding: '0.85rem 1rem', width: '180px' }}>ชื่อ-นามสกุล</th>
+                <th style={{ padding: '0.85rem 1rem', width: '100px' }}>เวลาเข้า</th>
+                <th style={{ padding: '0.85rem 1rem', width: '100px' }}>เวลาออก</th>
+                <th style={{ padding: '0.85rem 1rem', width: '160px' }}>หมายเหตุ</th>
+                <th style={{ padding: '0.85rem 1rem', width: '110px', textAlign: 'center' }}>จัดการ</th>
+              </tr>
+            )}
           </thead>
           <tbody>
+            {/* กรณีมุมมอง: Log การสแกนทั้งหมด (All Scan Logs) */}
+            {activeView === 'LOGS' && (
+              <>
+                {/* 1. Unrecognized Scans ก่อน (เพื่อให้ HR เห็นทันทีและผูกชื่อได้) */}
+                {filteredUnrec.map((ur) => (
+                  <tr
+                    key={`unrec-${ur.id}`}
+                    style={{
+                      backgroundColor: '#fffbeb',
+                      borderBottom: '1px solid #fef3c7',
+                    }}
+                  >
+                    <td style={{ padding: '0.75rem 0.75rem', textAlign: 'center' }}>
+                      {ur.snapshot_url ? (
+                        <img
+                          src={ur.snapshot_url}
+                          alt="ภาพไม่พบใบหน้า"
+                          onClick={() => setPreviewImage({ url: ur.snapshot_url, title: 'ภาพถ่ายไม่พบใบหน้าขณะสแกนหน้าตู้ Kiosk' })}
+                          title="คลิกเพื่อดูรูปภาพขนาดใหญ่"
+                          style={{
+                            width: '52px',
+                            height: '52px',
+                            borderRadius: '8px',
+                            objectFit: 'cover',
+                            border: '1.5px solid #f59e0b',
+                            background: '#fef3c7',
+                            display: 'inline-block',
+                            cursor: 'pointer',
+                          }}
+                        />
+                      ) : (
+                        <div style={{ width: '52px', height: '52px', borderRadius: '8px', border: '1.5px dashed #f59e0b', background: '#fffbeb', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', fontSize: '0.72rem', color: '#b45309' }}>
+                          ไม่มีรูป
+                        </div>
+                      )}
+                    </td>
+                    <td style={{ padding: '0.75rem 1rem' }}>
+                      <div style={{ fontWeight: 600, color: '#b45309' }}>{formatThaiTime(ur.created_at)} น.</div>
+                      <div style={{ fontSize: '0.75rem', color: '#78716c' }}>{formatThaiDate(ur.created_at)}</div>
+                    </td>
+                    <td style={{ padding: '0.75rem 1rem' }}>
+                      <span style={{ color: '#9ca3af' }}>-</span>
+                    </td>
+                    <td style={{ padding: '0.75rem 1rem' }}>
+                      <div style={{ color: '#b45309', fontWeight: 600 }}>ไม่พบข้อมูลในระบบ</div>
+                      <div style={{ fontSize: '0.75rem', color: '#78716c' }}>ใบหน้ายังไม่เคยลงทะเบียน</div>
+                    </td>
+                    <td style={{ padding: '0.75rem 1rem' }}>
+                      <span style={{ fontSize: '0.8rem', color: '#d97706', fontWeight: 600, background: '#fef3c7', padding: '0.2rem 0.6rem', borderRadius: '20px' }}>
+                        ไม่พบใบหน้า
+                      </span>
+                    </td>
+                    <td style={{ padding: '0.75rem 1rem' }}>
+                      <span style={{ fontSize: '0.85rem', color: '#78716c' }}>{ur.device_id}</span>
+                    </td>
+                    <td style={{ padding: '0.75rem 1rem', textAlign: 'center' }}>
+                      <span style={{ color: '#94a3b8' }}>-</span>
+                    </td>
+                    <td style={{ padding: '0.75rem 1rem' }}>
+                      <div style={{ display: 'flex', gap: '0.4rem' }}>
+                        <button
+                          onClick={() => handleOpenResolve(ur)}
+                          className="btn"
+                          style={{
+                            padding: '0.35rem 0.65rem',
+                            fontSize: '0.8rem',
+                            borderRadius: '6px',
+                            background: '#2563eb',
+                            color: '#fff',
+                            fontWeight: 600,
+                            border: 'none',
+                            cursor: 'pointer',
+                          }}
+                        >
+                          + ผูกชื่อ
+                        </button>
+                        <button
+                          onClick={() => {
+                            if (window.confirm('ต้องการลบรายการภาพใบหน้านี้หรือไม่?')) {
+                              deleteUnrecMutation.mutate(ur.id);
+                            }
+                          }}
+                          className="btn"
+                          style={{
+                            padding: '0.35rem 0.55rem',
+                            fontSize: '0.8rem',
+                            borderRadius: '6px',
+                            background: '#fee2e2',
+                            color: '#b91c1c',
+                            border: '1px solid #fca5a5',
+                            cursor: 'pointer',
+                          }}
+                        >
+                          ลบ
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+
+                {/* 2. รายการ Scan Events ทั้งหมด */}
+                {filteredEvents.map((ev) => {
+                  const isOut = ev.direction === 'OUT';
+                  const isExpired = ev.direction === 'EXPIRED' || (ev.notes && ev.notes.includes('หมดอายุ'));
+                  return (
+                    <tr key={`ev-${ev.event_id}`} style={{ borderBottom: '1px solid #f1f5f9' }}>
+                      {/* รูปสแกน */}
+                      <td style={{ padding: '0.75rem 0.75rem', textAlign: 'center' }}>
+                        {ev.snapshot_url ? (
+                          <img
+                            src={ev.snapshot_url}
+                            alt="ภาพสแกน"
+                            onClick={() =>
+                              setPreviewImage({
+                                url: ev.snapshot_url,
+                                title: `ภาพถ่ายสแกน: ${ev.user_name || 'ไม่ระบุชื่อ'} (${ev.employee_id || '-'}) เวลา ${formatThaiTime(ev.created_at)} น.`,
+                              })
+                            }
+                            title="คลิกเพื่อดูรูปภาพขนาดใหญ่"
+                            style={{
+                              width: '52px',
+                              height: '52px',
+                              borderRadius: '8px',
+                              objectFit: 'cover',
+                              border: isOut ? '1.5px solid #93c5fd' : '1.5px solid #86efac',
+                              background: isOut ? '#eff6ff' : '#f0fdf4',
+                              cursor: 'pointer',
+                            }}
+                          />
+                        ) : (
+                          <div style={{ width: '52px', height: '52px', borderRadius: '8px', border: '1px dashed #cbd5e1', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', fontSize: '0.7rem', color: '#94a3b8' }}>
+                            ไม่มีรูป
+                          </div>
+                        )}
+                      </td>
+                      {/* เวลาสแกน */}
+                      <td style={{ padding: '0.75rem 1rem' }}>
+                        <div style={{ fontWeight: 600, color: '#0f172a' }}>{formatThaiTime(ev.created_at)} น.</div>
+                        <div style={{ fontSize: '0.75rem', color: '#64748b' }}>{formatThaiDate(ev.created_at)}</div>
+                      </td>
+                      {/* รหัสพนักงาน */}
+                      <td style={{ padding: '0.75rem 1rem' }}>
+                        <span style={{ fontFamily: 'monospace', fontWeight: 600, fontSize: '0.92rem', color: '#1e293b' }}>
+                          {ev.employee_id || '-'}
+                        </span>
+                      </td>
+                      {/* ชื่อ-นามสกุล / แผนก */}
+                      <td style={{ padding: '0.75rem 1rem' }}>
+                        <div style={{ fontWeight: 600, color: '#0f172a' }}>{ev.user_name || 'ไม่พบชื่อ (ยังไม่ลงทะเบียน)'}</div>
+                        {ev.department && <div style={{ fontSize: '0.75rem', color: '#64748b' }}>{ev.department}</div>}
+                      </td>
+                      {/* ทิศทาง เข้า/ออก */}
+                      <td style={{ padding: '0.75rem 1rem' }}>
+                        {isExpired ? (
+                          <span style={{ padding: '0.2rem 0.6rem', borderRadius: '20px', fontSize: '0.8rem', background: '#fee2e2', color: '#b91c1c', fontWeight: 600 }}>
+                            หมดอายุสัญญา
+                          </span>
+                        ) : isOut ? (
+                          <span style={{ padding: '0.2rem 0.6rem', borderRadius: '20px', fontSize: '0.8rem', background: '#eff6ff', color: '#1d4ed8', fontWeight: 600 }}>
+                            สแกนออก [OUT]
+                          </span>
+                        ) : (
+                          <span style={{ padding: '0.2rem 0.6rem', borderRadius: '20px', fontSize: '0.8rem', background: '#f0fdf4', color: '#15803d', fontWeight: 600 }}>
+                            สแกนเข้า [IN]
+                          </span>
+                        )}
+                      </td>
+                      {/* ตู้ / อุปกรณ์ */}
+                      <td style={{ padding: '0.75rem 1rem' }}>
+                        <span style={{ fontSize: '0.85rem', color: '#334155', fontWeight: 500 }}>
+                          {ev.device_name || ev.device_id}
+                        </span>
+                      </td>
+                      {/* ความมั่นใจ */}
+                      <td style={{ padding: '0.75rem 1rem', textAlign: 'center' }}>
+                        <span style={{ fontFamily: 'monospace', fontSize: '0.85rem', color: '#059669', fontWeight: 600 }}>
+                          {(ev.confidence * 100).toFixed(1)}%
+                        </span>
+                      </td>
+                      {/* หมายเหตุ */}
+                      <td style={{ padding: '0.75rem 1rem' }}>
+                        {ev.notes ? (
+                          <span style={{ fontSize: '0.82rem', color: '#475569', background: '#f1f5f9', padding: '0.2rem 0.5rem', borderRadius: '4px' }}>
+                            {ev.notes}
+                          </span>
+                        ) : (
+                          <span style={{ color: '#cbd5e1' }}>-</span>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+
+                {filteredEvents.length === 0 && filteredUnrec.length === 0 && (
+                  <tr>
+                    <td colSpan="8" style={{ textAlign: 'center', color: '#94a3b8', padding: '3rem' }}>
+                      ไม่พบรายการ Log การสแกนในช่วงเวลาและเงื่อนไขที่เลือก
+                    </td>
+                  </tr>
+                )}
+              </>
+            )}
+
+            {/* กรณีมุมมอง: สรุปเข้า-ออกรายวัน (Daily Summary) */}
+            {activeView === 'SUMMARY' && (
+              <>
             {/* 1. Unrecognized Scans (Shown when ALL or UNRECOGNIZED) */}
             {(statusFilter === 'ALL' || statusFilter === 'UNRECOGNIZED') &&
               filteredUnrec.map((ur) => (
@@ -1173,6 +1566,8 @@ export default function AttendancePage() {
                   ไม่พบข้อมูลการสแกนในหมวดนี้
                 </td>
               </tr>
+            )}
+              </>
             )}
           </tbody>
         </table>

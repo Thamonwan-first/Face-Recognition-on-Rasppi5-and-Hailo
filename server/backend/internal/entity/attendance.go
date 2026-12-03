@@ -5,7 +5,11 @@ import "time"
 type AttendanceEvent struct {
 	EventID     string    `json:"event_id"`
 	UserID      string    `json:"user_id"`
+	UserName    string    `json:"user_name,omitempty"`
+	EmployeeID  string    `json:"employee_id,omitempty"`
+	Department  string    `json:"department,omitempty"`
 	DeviceID    string    `json:"device_id"`
+	DeviceName  string    `json:"device_name,omitempty"`
 	Direction   string    `json:"direction"`
 	Confidence  float64   `json:"confidence"`
 	ClockSynced bool      `json:"clock_synced"`

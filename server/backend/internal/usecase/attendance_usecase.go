@@ -10,37 +10,49 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"attendance-backend/internal/entity"
-	"attendance-backend/internal/ports"
+	"attendance-backend/internal/repository"
 	"github.com/google/uuid"
 )
 
 type AttendanceUseCase struct {
-	attendanceRepo ports.AttendanceRepository
-	auditRepo      ports.AuditRepository
-	userRepo       ports.UserRepository
-	settingsRepo   ports.SettingsRepository
-	deviceRepo     ports.DeviceRepository
+	attendanceRepo repository.AttendanceRepository
+	auditRepo      repository.AuditRepository
+	userRepo       repository.UserRepository
+	settingsRepo   repository.SettingsRepository
+	deviceRepo     repository.DeviceRepository
 	meetingUC      *MeetingUseCase
 	enrollmentUC   *EnrollmentUseCase
+	userLocks      sync.Map // per-user mutex to serialize daily pair read-modify-write
+}
+
+func (uc *AttendanceUseCase) lockUser(userID string) func() {
+	if userID == "" {
+		return func() {}
+	}
+	muIface, _ := uc.userLocks.LoadOrStore(userID, &sync.Mutex{})
+	mu := muIface.(*sync.Mutex)
+	mu.Lock()
+	return mu.Unlock
 }
 
 func NewAttendanceUseCase(
-	attendanceRepo ports.AttendanceRepository,
+	attendanceRepo repository.AttendanceRepository,
 	repos ...interface{},
 ) *AttendanceUseCase {
 	uc := &AttendanceUseCase{attendanceRepo: attendanceRepo}
 	for _, r := range repos {
 		switch v := r.(type) {
-		case ports.AuditRepository:
+		case repository.AuditRepository:
 			uc.auditRepo = v
-		case ports.UserRepository:
+		case repository.UserRepository:
 			uc.userRepo = v
-		case ports.SettingsRepository:
+		case repository.SettingsRepository:
 			uc.settingsRepo = v
-		case ports.DeviceRepository:
+		case repository.DeviceRepository:
 			uc.deviceRepo = v
 		case *MeetingUseCase:
 			uc.meetingUC = v
@@ -229,11 +241,11 @@ func (uc *AttendanceUseCase) ListPairs(ctx context.Context, startDate, endDate, 
 	return pairs, nil
 }
 
-func (uc *AttendanceUseCase) ListEvents(ctx context.Context, limit int) ([]*entity.AttendanceEvent, error) {
+func (uc *AttendanceUseCase) ListEvents(ctx context.Context, startDate, endDate, userID, deviceID string, limit int) ([]*entity.AttendanceEvent, error) {
 	if limit <= 0 {
-		limit = 100
+		limit = 200
 	}
-	return uc.attendanceRepo.ListEvents(ctx, limit)
+	return uc.attendanceRepo.ListEvents(ctx, startDate, endDate, userID, deviceID, limit)
 }
 
 func saveSnapshotFromB64(b64Data, filename string) (string, error) {
@@ -257,6 +269,9 @@ func saveSnapshotFromB64(b64Data, filename string) (string, error) {
 
 // ProcessEvent processes an incoming attendance event and updates/creates attendance pairs
 func (uc *AttendanceUseCase) ProcessEvent(ctx context.Context, event *entity.AttendanceEvent) error {
+	unlock := uc.lockUser(event.UserID)
+	defer unlock()
+
 	// 1. Check idempotency
 	existing, err := uc.attendanceRepo.GetEventByID(ctx, event.EventID)
 	if err == nil && existing != nil {
@@ -276,13 +291,14 @@ func (uc *AttendanceUseCase) ProcessEvent(ctx context.Context, event *entity.Att
 	}
 
 	// 1.5 Dedicated Meeting Mode Interception:
-	// If the device is designated as a meeting room scanner, record directly to meeting attendees
-	// and DO NOT modify standard daily attendance pairs.
+	// If the device is designated as a meeting room scanner, record directly to meeting attendees,
+	// and also continue below to record daily attendance pair so all scans appear in attendance history.
 	if uc.deviceRepo != nil && uc.meetingUC != nil && event.DeviceID != "" {
 		if dev, err := uc.deviceRepo.GetByID(ctx, event.DeviceID); err == nil && dev != nil && dev.Mode == "meeting" {
-			_ = uc.attendanceRepo.SaveEvent(ctx, event)
-			_, mErr := uc.meetingUC.RecordMeetingAttendance(ctx, event)
-			return mErr
+			_, _ = uc.meetingUC.RecordMeetingAttendance(ctx, event)
+			if event.Notes == "" {
+				event.Notes = "สแกนที่ห้องประชุม"
+			}
 		}
 	}
 

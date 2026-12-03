@@ -1,69 +1,87 @@
 import { useEffect } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
+import { api } from '../api';
+import { getAccessToken } from '../auth';
 
-/**
- * useRealtime listens to Server-Sent Events (SSE) from the backend
- * and automatically invalidates React Query caches for instant dashboard updates
- * without periodic polling.
- */
+const RECONNECT_DELAY_MS = 3000;
+
 export function useRealtime() {
   const queryClient = useQueryClient();
 
   useEffect(() => {
-    const token = localStorage.getItem('token');
-    if (!token) return;
+    const controller = new AbortController();
+    let reconnectTimeout;
 
-    let eventSource = null;
-    let reconnectTimeout = null;
+    const invalidateEvent = (eventName) => {
+      const queries = {
+        attendance: ['attendance_pairs', 'attendance_summary', 'attendance_events'],
+        device: ['devices', 'devices_status'],
+        enrollment: ['enrollment_jobs', 'pending_enrollments', 'users'],
+        meeting: ['meetings', 'meeting_attendees'],
+      };
+      (queries[eventName] || []).forEach((queryKey) => {
+        queryClient.invalidateQueries({ queryKey: [queryKey] });
+      });
+    };
 
-    const connect = () => {
+    const consumeStream = async () => {
+      const accessToken = await getAccessToken();
+      if (!accessToken) return;
+
+      const response = await fetch('/api/realtime/stream', {
+        headers: { Authorization: `Bearer ${accessToken}` },
+        signal: controller.signal,
+      });
+      if (response.status === 401) {
+        await api.get('/api/auth/me');
+        return;
+      }
+      if (!response.ok) {
+        throw new Error(`Realtime stream failed (HTTP ${response.status})`);
+      }
+      if (!response.body) {
+        throw new Error('Realtime stream response has no body');
+      }
+
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
       try {
-        const streamUrl = `/api/realtime/stream?token=${encodeURIComponent(token)}`;
-        eventSource = new EventSource(streamUrl);
-
-        eventSource.addEventListener('attendance', () => {
-          queryClient.invalidateQueries({ queryKey: ['attendance_pairs'] });
-          queryClient.invalidateQueries({ queryKey: ['attendance_summary'] });
-          queryClient.invalidateQueries({ queryKey: ['attendance_events'] });
-        });
-
-        eventSource.addEventListener('device', () => {
-          queryClient.invalidateQueries({ queryKey: ['devices'] });
-          queryClient.invalidateQueries({ queryKey: ['devices_status'] });
-        });
-
-        eventSource.addEventListener('enrollment', () => {
-          queryClient.invalidateQueries({ queryKey: ['enrollment_jobs'] });
-          queryClient.invalidateQueries({ queryKey: ['pending_enrollments'] });
-          queryClient.invalidateQueries({ queryKey: ['users'] });
-        });
-
-        eventSource.addEventListener('meeting', () => {
-          queryClient.invalidateQueries({ queryKey: ['meetings'] });
-          queryClient.invalidateQueries({ queryKey: ['meeting_attendees'] });
-        });
-
-        eventSource.onerror = (err) => {
-          // EventSource automatically attempts to reconnect on network drop.
-          // If connection is closed (e.g., token expired or server restarted), re-initiate.
-          if (eventSource.readyState === EventSource.CLOSED) {
-            reconnectTimeout = setTimeout(connect, 3000);
+        while (!controller.signal.aborted) {
+          const { value, done } = await reader.read();
+          if (done) return;
+          buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, '\n');
+          const events = buffer.split('\n\n');
+          buffer = events.pop() || '';
+          for (const eventText of events) {
+            const eventName = eventText.split('\n')
+              .find((line) => line.startsWith('event:'))
+              ?.slice(6).trim();
+            if (eventName) invalidateEvent(eventName);
           }
-        };
-      } catch (e) {
-        console.error('Failed to initialize SSE connection:', e);
+        }
+      } finally {
+        reader.releaseLock();
+      }
+    };
+
+    const connect = async () => {
+      try {
+        await consumeStream();
+      } catch (err) {
+        if (!controller.signal.aborted) {
+          console.error('Realtime connection failed:', err);
+        }
+      }
+      if (!controller.signal.aborted) {
+        reconnectTimeout = window.setTimeout(connect, RECONNECT_DELAY_MS);
       }
     };
 
     connect();
-
     return () => {
-      if (eventSource) {
-        eventSource.close();
-      }
-      if (reconnectTimeout) {
-        clearTimeout(reconnectTimeout);
-      }
+      controller.abort();
+      window.clearTimeout(reconnectTimeout);
     };
   }, [queryClient]);
 }

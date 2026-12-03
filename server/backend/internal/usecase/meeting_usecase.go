@@ -8,22 +8,22 @@ import (
 	"time"
 
 	"attendance-backend/internal/entity"
-	"attendance-backend/internal/ports"
+	"attendance-backend/internal/repository"
 	"github.com/google/uuid"
 )
 
 type MeetingUseCase struct {
-	meetingRepo ports.MeetingRepository
-	deviceRepo  ports.DeviceRepository
-	userRepo    ports.UserRepository
-	auditRepo   ports.AuditRepository
+	meetingRepo repository.MeetingRepository
+	deviceRepo  repository.DeviceRepository
+	userRepo    repository.UserRepository
+	auditRepo   repository.AuditRepository
 }
 
 func NewMeetingUseCase(
-	meetingRepo ports.MeetingRepository,
-	deviceRepo ports.DeviceRepository,
-	userRepo ports.UserRepository,
-	auditRepo ports.AuditRepository,
+	meetingRepo repository.MeetingRepository,
+	deviceRepo repository.DeviceRepository,
+	userRepo repository.UserRepository,
+	auditRepo repository.AuditRepository,
 ) *MeetingUseCase {
 	return &MeetingUseCase{
 		meetingRepo: meetingRepo,

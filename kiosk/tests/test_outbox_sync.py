@@ -174,6 +174,41 @@ def test_outbox_partial_sync_retries():
         worker.stop()
 
 
+def test_unrecognized_partial_sync_retries():
+    """Verify that when server returns partial synced_ids for unrecognized scans, failed scans stay unsynced."""
+    with tempfile.NamedTemporaryFile(suffix=".db") as tmp:
+        conn = init_db(tmp.name)
+        db = Database(conn)
+
+        u1 = db.record_unrecognized("test-kiosk", 0.12, "fake-b64-1")
+        u2 = db.record_unrecognized("test-kiosk", 0.15, "fake-b64-2")
+
+        worker = OutboxWorker(tmp.name, MockConfig())
+
+        # Server only saved u1; u2 failed on server side
+        mock_response = MagicMock()
+        mock_response.status_code = 200
+        mock_response.json.return_value = {
+            "status": "ok",
+            "synced": 1,
+            "synced_ids": [u1["id"]],
+            "total": 2,
+        }
+
+        with patch("requests.post", return_value=mock_response):
+            worker._sync_pending()
+
+        worker_conn = worker._get_connection()
+        cur = worker_conn.cursor()
+        cur.execute("SELECT event_id, synced FROM outbox WHERE type = 'unrecognized_scan'")
+        rows = {r["event_id"]: r["synced"] for r in cur.fetchall()}
+
+        assert rows[u1["id"]] == 1
+        assert rows[u2["id"]] == 0
+
+        worker.stop()
+
+
 def test_expired_contract_attendance_recording():
     """Verify that expired contract scan records event with notes='หมดอายุสัญญาจ้าง' and queues to outbox."""
     with tempfile.NamedTemporaryFile(suffix=".db") as tmp:

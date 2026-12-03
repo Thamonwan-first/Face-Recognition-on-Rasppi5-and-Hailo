@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { api } from '../api';
+import { useAuth } from '../AuthContext';
 
 export default function LoginPage() {
   const [username, setUsername] = useState('');
@@ -8,6 +9,7 @@ export default function LoginPage() {
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
   const navigate = useNavigate();
+  const { completeLogin } = useAuth();
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -16,14 +18,7 @@ export default function LoginPage() {
 
     try {
       const data = await api.post('/auth/login', { username, password });
-      const token = data.token || data.access_token;
-      if (token) {
-        localStorage.setItem('token', token);
-      }
-      const admin = data.admin || data.user;
-      if (admin) {
-        localStorage.setItem('user', JSON.stringify(admin));
-      }
+      completeLogin(data);
       navigate('/devices');
     } catch (err) {
       setError(err.message || 'เข้าสู่ระบบล้มเหลว กรุณาตรวจสอบชื่อผู้ใช้และรหัสผ่าน');

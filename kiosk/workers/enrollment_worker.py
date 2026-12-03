@@ -18,6 +18,7 @@ import numpy as np
 import requests
 
 from alignment import align_face
+from http_utils import server_headers, server_url, ssl_verify
 
 logger = logging.getLogger(__name__)
 
@@ -60,11 +61,11 @@ class EnrollmentWorker:
                 time.sleep(0.5)
 
     def _check_and_process_job(self):
-        claim_url = self.config.get_url("/sync/enrollment/claim") if hasattr(self.config, "get_url") else f"{self.config.server_url.rstrip('/')}/sync/enrollment/claim"
-        headers = self.config.get_headers(json_content=False) if hasattr(self.config, "get_headers") else {"X-API-Key": self.config.api_key}
+        claim_url = server_url(self.config, "/sync/enrollment/claim")
+        headers = server_headers(self.config, json_content=False)
 
         try:
-            resp = requests.get(claim_url, headers=headers, timeout=5, verify=getattr(self.config, 'ssl_verify', False))
+            resp = requests.get(claim_url, headers=headers, timeout=5, verify=ssl_verify(self.config))
             if resp.status_code != 200:
                 return
             data = resp.json()
@@ -125,13 +126,13 @@ class EnrollmentWorker:
                 except Exception as img_err:
                     logger.error("Error processing enrollment image #%d for job %s: %s", idx, job_id, img_err)
 
-            result_url = self.config.get_url("/sync/enrollment/result") if hasattr(self.config, "get_url") else f"{self.config.server_url.rstrip('/')}/sync/enrollment/result"
-            post_headers = self.config.get_headers() if hasattr(self.config, "get_headers") else {"X-API-Key": self.config.api_key, "Content-Type": "application/json"}
+            result_url = server_url(self.config, "/sync/enrollment/result")
+            post_headers = server_headers(self.config)
 
             if not captured_embeddings:
                 logger.error("Could not extract any embeddings for job %s. Notifying server of failure.", job_id)
                 try:
-                    requests.post(result_url, json={"job_id": job_id, "embedding_b64": "", "quality_score": 0.0}, headers=post_headers, timeout=5, verify=getattr(self.config, 'ssl_verify', False))
+                    requests.post(result_url, json={"job_id": job_id, "embedding_b64": "", "quality_score": 0.0}, headers=post_headers, timeout=5, verify=ssl_verify(self.config))
                 except Exception as post_err:
                     logger.debug("Failed notifying server of enrollment failure: %s", post_err)
                 return
@@ -152,7 +153,7 @@ class EnrollmentWorker:
                 "quality_score": 1.0,
                 "images_count": len(captured_embeddings),
             }
-            res_post = requests.post(result_url, json=payload, headers=post_headers, timeout=5, verify=getattr(self.config, 'ssl_verify', False))
+            res_post = requests.post(result_url, json=payload, headers=post_headers, timeout=5, verify=ssl_verify(self.config))
             if res_post.status_code == 200:
                 logger.info("Successfully completed enrollment job %s from %d image(s)! Embedding stored on server.", job_id, len(captured_embeddings))
                 if self.on_enrollment_done:

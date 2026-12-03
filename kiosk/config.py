@@ -3,6 +3,7 @@ Configuration loader for Kiosk.
 Reads from .env (primary for device credentials) and config.yaml (optional overrides).
 """
 import os
+import math
 from pathlib import Path
 from dataclasses import dataclass, field
 
@@ -52,7 +53,7 @@ def load_raw_config() -> dict:
 _RAW = load_raw_config()
 
 
-@dataclass(frozen=True)
+@dataclass
 class KioskConfig:
     device_id: str = os.getenv("DEVICE_ID") or _RAW.get("device", {}).get("id", "kiosk-01")
     device_name: str = os.getenv("DEVICE_NAME") or _RAW.get("device", {}).get("name", "ตู้บันทึกเวลา")
@@ -83,8 +84,24 @@ class KioskConfig:
         """Safely format server URL for an endpoint."""
         return f"{self.server_url.rstrip('/')}/{endpoint.lstrip('/')}"
 
+    @staticmethod
+    def validate_recognition_settings(threshold, debounce_seconds) -> tuple[float, int]:
+        if isinstance(threshold, bool) or not isinstance(threshold, (int, float)):
+            raise ValueError("recognition_threshold must be a number")
+        threshold = float(threshold)
+        if not math.isfinite(threshold) or not 0.30 <= threshold <= 0.95:
+            raise ValueError("recognition_threshold must be between 0.30 and 0.95")
+        if type(debounce_seconds) is not int or not 5 <= debounce_seconds <= 600:
+            raise ValueError("debounce_seconds must be an integer between 5 and 600")
+        return threshold, debounce_seconds
+
+    def apply_recognition_settings(self, threshold, debounce_seconds) -> None:
+        threshold, debounce_seconds = self.validate_recognition_settings(threshold, debounce_seconds)
+        self.recognition_threshold = threshold
+        self.debounce_seconds = debounce_seconds
+
     recognition_threshold: float = float(_RAW.get("recognition", {}).get("threshold", os.getenv("RECOGNITION_THRESHOLD", 0.52)))
-    debounce_seconds: int = int(_RAW.get("recognition", {}).get("debounce_seconds", 15))
+    debounce_seconds: int = int(_RAW.get("recognition", {}).get("debounce_seconds", os.getenv("DEBOUNCE_SECONDS", 5)))
     min_enroll_images: int = int(_RAW.get("recognition", {}).get("min_enroll_images", 3))
     max_enroll_images: int = int(_RAW.get("recognition", {}).get("max_enroll_images", 5))
 

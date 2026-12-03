@@ -12,6 +12,7 @@ from pathlib import Path
 import requests
 
 from database import get_connection
+from http_utils import server_headers, server_url, ssl_verify
 
 logger = logging.getLogger(__name__)
 
@@ -65,11 +66,35 @@ class OutboxWorker:
             interval = getattr(self.config, 'sync_interval_seconds', 3)
             self._sync_event.wait(timeout=interval)
 
+    @staticmethod
+    def _mark_synced_from_response(cur, conn, res, valid_row_ids, total_items, label):
+        """Mark outbox items synced using server's synced_ids when present, else all valid_row_ids."""
+        try:
+            data = res.json()
+        except Exception:
+            data = {}
+        synced_ids = data.get("synced_ids") if isinstance(data, dict) else None
+        if isinstance(synced_ids, list):
+            if synced_ids:
+                cur.execute(
+                    f"UPDATE outbox SET synced = 1 WHERE event_id IN ({','.join(['?']*len(synced_ids))})",
+                    synced_ids,
+                )
+                conn.commit()
+                logger.info("Successfully synced %d/%d %s to server", len(synced_ids), total_items, label)
+            return
+        cur.execute(
+            f"UPDATE outbox SET synced = 1 WHERE id IN ({','.join(['?']*len(valid_row_ids))})",
+            valid_row_ids,
+        )
+        conn.commit()
+        logger.info("Successfully synced %d %s to server", total_items, label)
+
     def _sync_pending(self):
         conn = self._get_connection()
         cur = conn.cursor()
-        headers = self.config.get_headers() if hasattr(self.config, "get_headers") else {"X-API-Key": self.config.api_key, "Content-Type": "application/json"}
-        ssl_verify = getattr(self.config, "ssl_verify", False)
+        headers = server_headers(self.config)
+        verify_ssl = ssl_verify(self.config)
 
         # 1. Sync Attendance Events
         cur.execute(
@@ -89,30 +114,11 @@ class OutboxWorker:
                     logger.warning("Invalid JSON in outbox id %s: %s", r["id"], e)
 
             if events:
-                url = self.config.get_url("/sync/events") if hasattr(self.config, "get_url") else f"{self.config.server_url.rstrip('/')}/sync/events"
+                url = server_url(self.config, "/sync/events")
                 try:
-                    res = requests.post(url, json={"events": events}, headers=headers, timeout=5, verify=ssl_verify)
+                    res = requests.post(url, json={"events": events}, headers=headers, timeout=15, verify=verify_ssl)
                     if res.status_code == 200:
-                        try:
-                            data = res.json()
-                        except Exception:
-                            data = {}
-                        synced_ids = data.get("synced_ids") if isinstance(data, dict) else None
-                        if isinstance(synced_ids, list):
-                            if synced_ids:
-                                cur.execute(
-                                    f"UPDATE outbox SET synced = 1 WHERE event_id IN ({','.join(['?']*len(synced_ids))})",
-                                    synced_ids
-                                )
-                                conn.commit()
-                                logger.info("Successfully synced %d/%d events to server", len(synced_ids), len(events))
-                        else:
-                            cur.execute(
-                                f"UPDATE outbox SET synced = 1 WHERE id IN ({','.join(['?']*len(valid_row_ids))})",
-                                valid_row_ids
-                            )
-                            conn.commit()
-                            logger.info("Successfully synced %d events to server", len(events))
+                        self._mark_synced_from_response(cur, conn, res, valid_row_ids, len(events), "events")
                 except Exception as e:
                     logger.debug("Server sync unreachable: %s", e)
 
@@ -138,8 +144,8 @@ class OutboxWorker:
                         if raw_bytes:
                             p["embedding_b64"] = base64.b64encode(raw_bytes).decode("utf-8")
 
-                enroll_url = self.config.get_url("/sync/enrollment") if hasattr(self.config, "get_url") else f"{self.config.server_url.rstrip('/')}/sync/enrollment"
-                res = requests.post(enroll_url, json=p, headers=headers, timeout=5, verify=ssl_verify)
+                enroll_url = server_url(self.config, "/sync/enrollment")
+                res = requests.post(enroll_url, json=p, headers=headers, timeout=15, verify=verify_ssl)
                 if res.status_code == 200:
                     cur.execute("UPDATE outbox SET synced = 1 WHERE id = ?", (row_id,))
                     conn.commit()
@@ -164,16 +170,13 @@ class OutboxWorker:
                 except Exception as e:
                     logger.warning("Invalid JSON in outbox id %s: %s", ur["id"], e)
             if unrec_scans:
-                url = self.config.get_url("/sync/unrecognized") if hasattr(self.config, "get_url") else f"{self.config.server_url.rstrip('/')}/sync/unrecognized"
+                url = server_url(self.config, "/sync/unrecognized")
                 try:
-                    res = requests.post(url, json={"scans": unrec_scans}, headers=headers, timeout=5, verify=ssl_verify)
+                    res = requests.post(url, json={"scans": unrec_scans}, headers=headers, timeout=15, verify=verify_ssl)
                     if res.status_code == 200:
-                        cur.execute(
-                            f"UPDATE outbox SET synced = 1 WHERE id IN ({','.join(['?']*len(valid_unrec_ids))})",
-                            valid_unrec_ids
+                        self._mark_synced_from_response(
+                            cur, conn, res, valid_unrec_ids, len(unrec_scans), "unrecognized scan(s)"
                         )
-                        conn.commit()
-                        logger.info("Successfully synced %d unrecognized scan(s) to server", len(unrec_scans))
                 except Exception as e:
                     logger.debug("Unrecognized scans sync unreachable: %s", e)
 

@@ -284,9 +284,12 @@ func TestAttendanceUseCase_MeetingModeIsolation(t *testing.T) {
 		t.Fatalf("expected meeting attendees to have 1 record, got %d", len(meetRepo.attendees))
 	}
 
-	// 2. Attendance pairs MUST BE EMPTY (complete isolation from daily work hours!)
-	if len(attRepo.pairs) != 0 {
-		t.Fatalf("expected attendance_pairs to remain EMPTY, but got %d pairs", len(attRepo.pairs))
+	// 2. Attendance pairs also records daily scan event with note
+	if len(attRepo.pairs) != 1 {
+		t.Fatalf("expected attendance_pairs to have 1 record, got %d pairs", len(attRepo.pairs))
+	}
+	if attRepo.pairs[0].AdjustmentReason != "สแกนที่ห้องประชุม" {
+		t.Fatalf("expected note 'สแกนที่ห้องประชุม', got %s", attRepo.pairs[0].AdjustmentReason)
 	}
 }
 

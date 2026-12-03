@@ -32,6 +32,15 @@ def main() -> int:
     conn = init_db(config.db_full_path)
     db = Database(conn)
     logger.info("Database initialized at %s", config.db_full_path)
+    saved_threshold = db.get_sync_state_value("server_recognition_threshold")
+    saved_debounce = db.get_sync_state_value("server_debounce_seconds")
+    if saved_threshold is not None and saved_debounce is not None:
+        try:
+            config.apply_recognition_settings(float(saved_threshold), int(saved_debounce))
+        except ValueError as exc:
+            logger.error("Stored server recognition settings are invalid: %s", exc)
+    elif saved_threshold is not None or saved_debounce is not None:
+        logger.error("Stored server recognition settings are incomplete; using local configuration")
 
     # 2. Camera
     camera = Camera(

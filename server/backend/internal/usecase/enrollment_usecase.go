@@ -3,6 +3,7 @@ package usecase
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -10,19 +11,19 @@ import (
 	"time"
 
 	"attendance-backend/internal/entity"
-	"attendance-backend/internal/ports"
+	"attendance-backend/internal/repository"
 	"github.com/google/uuid"
 )
 
 type EnrollmentUseCase struct {
-	enrollmentRepo ports.EnrollmentRepository
-	userRepo       ports.UserRepository
-	auditRepo      ports.AuditRepository
-	deviceRepo     ports.DeviceRepository
+	enrollmentRepo repository.EnrollmentRepository
+	userRepo       repository.UserRepository
+	auditRepo      repository.AuditRepository
+	deviceRepo     repository.DeviceRepository
 	uploadDir      string
 }
 
-func NewEnrollmentUseCase(enrollmentRepo ports.EnrollmentRepository, userRepo ports.UserRepository, uploadDir string, extras ...any) *EnrollmentUseCase {
+func NewEnrollmentUseCase(enrollmentRepo repository.EnrollmentRepository, userRepo repository.UserRepository, uploadDir string, extras ...any) *EnrollmentUseCase {
 	if uploadDir == "" {
 		uploadDir = "data/enrollment_images"
 	}
@@ -34,9 +35,9 @@ func NewEnrollmentUseCase(enrollmentRepo ports.EnrollmentRepository, userRepo po
 	}
 	for _, extra := range extras {
 		switch v := extra.(type) {
-		case ports.AuditRepository:
+		case repository.AuditRepository:
 			uc.auditRepo = v
-		case ports.DeviceRepository:
+		case repository.DeviceRepository:
 			uc.deviceRepo = v
 		}
 	}
@@ -45,6 +46,29 @@ func NewEnrollmentUseCase(enrollmentRepo ports.EnrollmentRepository, userRepo po
 
 func (uc *EnrollmentUseCase) GetPendingJobs(ctx context.Context) ([]*entity.EnrollmentJob, error) {
 	return uc.enrollmentRepo.GetPendingJobs(ctx)
+}
+
+func (uc *EnrollmentUseCase) CleanupExpiredJobs(ctx context.Context) error {
+	jobs, err := uc.enrollmentRepo.GetExpiredJobs(ctx)
+	if err != nil {
+		return fmt.Errorf("list expired enrollment jobs: %w", err)
+	}
+
+	for _, job := range jobs {
+		for _, path := range strings.Split(job.ImagePath, ",") {
+			path = strings.TrimSpace(path)
+			if path == "" {
+				continue
+			}
+			if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return fmt.Errorf("remove expired enrollment image %q for job %s: %w", path, job.ID, err)
+			}
+		}
+		if err := uc.enrollmentRepo.ExpireJob(ctx, job.ID); err != nil {
+			return fmt.Errorf("mark enrollment job %s expired: %w", job.ID, err)
+		}
+	}
+	return nil
 }
 
 func (uc *EnrollmentUseCase) CreateJobFromImage(ctx context.Context, userID string, imageBytes []byte, filename string) (*entity.EnrollmentJob, error) {

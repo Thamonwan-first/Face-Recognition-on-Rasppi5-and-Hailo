@@ -2,40 +2,55 @@ package usecase
 
 import (
 	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"time"
 
 	"attendance-backend/internal/entity"
-	"attendance-backend/internal/pkg/hasher"
-	"attendance-backend/internal/pkg/token"
-	"attendance-backend/internal/ports"
+	"attendance-backend/internal/infrastructure/auth/hasher"
+	"attendance-backend/internal/infrastructure/auth/token"
+	"attendance-backend/internal/repository"
 	"github.com/google/uuid"
 )
 
 type AuthUseCase struct {
-	adminRepo  ports.AdminRepository
-	auditRepo  ports.AuditRepository
-	tokenMaker *token.TokenMaker
+	adminRepo   repository.AdminRepository
+	auditRepo   repository.AuditRepository
+	sessionRepo repository.AuthSessionRepository
+	tokenMaker  *token.TokenMaker
 }
 
-func NewAuthUseCase(adminRepo ports.AdminRepository, auditRepo ports.AuditRepository, tokenMaker *token.TokenMaker) *AuthUseCase {
+const (
+	AccessTokenTTL     = 15 * time.Minute
+	SessionIdleTTL     = 16 * time.Minute
+	SessionMaxLifetime = 7 * 24 * time.Hour
+)
+
+func NewAuthUseCase(adminRepo repository.AdminRepository, auditRepo repository.AuditRepository, tokenMaker *token.TokenMaker, sessionRepo repository.AuthSessionRepository) *AuthUseCase {
 	return &AuthUseCase{
-		adminRepo:  adminRepo,
-		auditRepo:  auditRepo,
-		tokenMaker: tokenMaker,
+		adminRepo:   adminRepo,
+		auditRepo:   auditRepo,
+		sessionRepo: sessionRepo,
+		tokenMaker:  tokenMaker,
 	}
 }
 
 type LoginResponse struct {
-	AccessToken string        `json:"access_token"`
-	Token       string        `json:"token"`
-	TokenType   string        `json:"token_type"`
-	User        *entity.Admin `json:"user"`
-	Admin       *entity.Admin `json:"admin"`
+	AccessToken      string        `json:"access_token"`
+	TokenType        string        `json:"token_type"`
+	User             *entity.Admin `json:"user"`
+	Admin            *entity.Admin `json:"admin"`
+	RefreshToken     string        `json:"-"`
+	RefreshExpiresAt time.Time     `json:"-"`
 }
 
 func (uc *AuthUseCase) Login(ctx context.Context, username, password string) (*LoginResponse, error) {
+	if uc.sessionRepo == nil {
+		return nil, errors.New("auth session repository is not configured")
+	}
 	admin, err := uc.adminRepo.GetByUsername(ctx, username)
 	if err != nil {
 		return nil, entity.ErrUnauthorized
@@ -49,8 +64,26 @@ func (uc *AuthUseCase) Login(ctx context.Context, username, password string) (*L
 	_ = uc.adminRepo.UpdateLastLogin(ctx, admin.ID, now)
 	admin.LastLogin = &now
 
-	accessToken, err := uc.tokenMaker.CreateToken(admin.ID, admin.Username, admin.Role, admin.Permissions, 24*time.Hour)
+	sessionID := uuid.NewString()
+	refreshToken, err := newRefreshToken()
 	if err != nil {
+		return nil, entity.ErrInternalServer
+	}
+	expiresAt := now.Add(SessionMaxLifetime)
+	session := &entity.AuthSession{
+		ID:               sessionID,
+		AdminID:          admin.ID,
+		RefreshTokenHash: hashRefreshToken(refreshToken),
+		LastActivityAt:   now,
+		ExpiresAt:        expiresAt,
+	}
+	if err := uc.sessionRepo.Create(ctx, session); err != nil {
+		return nil, entity.ErrInternalServer
+	}
+
+	accessToken, err := uc.tokenMaker.CreateSessionToken(admin.ID, sessionID, admin.Username, admin.Role, admin.Permissions, AccessTokenTTL)
+	if err != nil {
+		_ = uc.sessionRepo.Revoke(ctx, sessionID, now)
 		return nil, entity.ErrInternalServer
 	}
 
@@ -63,12 +96,97 @@ func (uc *AuthUseCase) Login(ctx context.Context, username, password string) (*L
 	})
 
 	return &LoginResponse{
-		AccessToken: accessToken,
-		Token:       accessToken,
-		TokenType:   "bearer",
-		User:        admin,
-		Admin:       admin,
+		AccessToken:      accessToken,
+		TokenType:        "bearer",
+		User:             admin,
+		Admin:            admin,
+		RefreshToken:     refreshToken,
+		RefreshExpiresAt: expiresAt,
 	}, nil
+}
+
+func (uc *AuthUseCase) Refresh(ctx context.Context, refreshToken string) (*LoginResponse, error) {
+	if uc.sessionRepo == nil || refreshToken == "" {
+		return nil, entity.ErrUnauthorized
+	}
+	now := time.Now().UTC()
+	currentHash := hashRefreshToken(refreshToken)
+	session, err := uc.sessionRepo.FindActiveByRefreshTokenHash(ctx, currentHash, now, SessionIdleTTL)
+	if err != nil {
+		return nil, err
+	}
+	admin, err := uc.adminRepo.GetByID(ctx, session.AdminID)
+	if err != nil {
+		return nil, entity.ErrUnauthorized
+	}
+	nextRefreshToken, err := newRefreshToken()
+	if err != nil {
+		return nil, entity.ErrInternalServer
+	}
+	accessToken, err := uc.tokenMaker.CreateSessionToken(admin.ID, session.ID, admin.Username, admin.Role, admin.Permissions, AccessTokenTTL)
+	if err != nil {
+		return nil, entity.ErrInternalServer
+	}
+	rotatedSession, err := uc.sessionRepo.RotateRefreshToken(ctx, currentHash, hashRefreshToken(nextRefreshToken), now, SessionIdleTTL)
+	if err != nil {
+		return nil, err
+	}
+	return &LoginResponse{
+		AccessToken:      accessToken,
+		TokenType:        "bearer",
+		User:             admin,
+		Admin:            admin,
+		RefreshToken:     nextRefreshToken,
+		RefreshExpiresAt: rotatedSession.ExpiresAt,
+	}, nil
+}
+
+func (uc *AuthUseCase) TouchSession(ctx context.Context, sessionID string) (bool, error) {
+	if uc.sessionRepo == nil {
+		return false, errors.New("auth session repository is not configured")
+	}
+	return uc.sessionRepo.Touch(ctx, sessionID, time.Now().UTC(), SessionIdleTTL)
+}
+
+func (uc *AuthUseCase) Logout(ctx context.Context, sessionID, refreshToken string) error {
+	if uc.sessionRepo == nil {
+		return errors.New("auth session repository is not configured")
+	}
+	now := time.Now().UTC()
+	if sessionID != "" {
+		if err := uc.sessionRepo.Revoke(ctx, sessionID, now); err != nil {
+			return err
+		}
+	}
+	if refreshToken != "" {
+		return uc.sessionRepo.RevokeByRefreshTokenHash(ctx, hashRefreshToken(refreshToken), now)
+	}
+	return nil
+}
+
+func (uc *AuthUseCase) SessionIDFromAccessToken(accessToken string) string {
+	claims, err := uc.tokenMaker.VerifyToken(accessToken)
+	if err != nil {
+		return ""
+	}
+	return claims.SessionID
+}
+
+func (uc *AuthUseCase) SessionRepository() repository.AuthSessionRepository {
+	return uc.sessionRepo
+}
+
+func newRefreshToken() (string, error) {
+	value := make([]byte, 32)
+	if _, err := rand.Read(value); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(value), nil
+}
+
+func hashRefreshToken(value string) string {
+	sum := sha256.Sum256([]byte(value))
+	return hex.EncodeToString(sum[:])
 }
 
 func (uc *AuthUseCase) GetCurrentAdmin(ctx context.Context, adminID string) (*entity.Admin, error) {

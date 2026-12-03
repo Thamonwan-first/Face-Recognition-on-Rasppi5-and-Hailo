@@ -13,7 +13,6 @@ export default defineConfig({
     proxy: {
       '^/(api|auth|sync)': {
         target: BACKEND_URL,
-        changeOrigin: true,
       },
     },
   },

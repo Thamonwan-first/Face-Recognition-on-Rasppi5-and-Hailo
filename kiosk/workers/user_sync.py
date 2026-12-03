@@ -11,6 +11,7 @@ from pathlib import Path
 import requests
 
 from database import get_connection
+from http_utils import server_headers, server_url, ssl_verify
 
 logger = logging.getLogger(__name__)
 
@@ -66,11 +67,11 @@ class UserSyncWorker:
 
     def _pull_user_updates(self):
         last_v = self._get_last_version()
-        url = self.config.get_url(f"/sync/users?since={last_v}") if hasattr(self.config, "get_url") else f"{self.config.server_url.rstrip('/')}/sync/users?since={last_v}"
-        headers = self.config.get_headers(json_content=False) if hasattr(self.config, "get_headers") else {"X-API-Key": self.config.api_key}
+        url = server_url(self.config, f"/sync/users?since={last_v}")
+        headers = server_headers(self.config, json_content=False)
 
         try:
-            res = requests.get(url, headers=headers, timeout=5, verify=getattr(self.config, 'ssl_verify', False))
+            res = requests.get(url, headers=headers, timeout=5, verify=ssl_verify(self.config))
             if res.status_code != 200:
                 return
 
@@ -110,9 +111,9 @@ class UserSyncWorker:
                 local_img_path = avatars_dir / f"{user_id}.jpg"
 
                 if photo_url:
-                    full_photo_url = self.config.get_url(photo_url) if hasattr(self.config, "get_url") else f"{self.config.server_url.rstrip('/')}{photo_url}"
+                    full_photo_url = server_url(self.config, photo_url)
                     try:
-                        img_res = requests.get(full_photo_url, headers=headers, timeout=5, verify=getattr(self.config, 'ssl_verify', False))
+                        img_res = requests.get(full_photo_url, headers=headers, timeout=5, verify=ssl_verify(self.config))
                         if img_res.status_code == 200:
                             local_img_path.write_bytes(img_res.content)
                             user_photo_paths[user_id] = str(local_img_path)

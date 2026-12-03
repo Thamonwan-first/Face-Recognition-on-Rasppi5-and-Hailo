@@ -10,23 +10,24 @@ import (
 	"time"
 
 	"attendance-backend/internal/entity"
-	"attendance-backend/internal/ports"
+	"attendance-backend/internal/repository"
 	"github.com/google/uuid"
 )
 
 type SyncUseCase struct {
-	deviceRepo     ports.DeviceRepository
-	userRepo       ports.UserRepository
+	deviceRepo     repository.DeviceRepository
+	userRepo       repository.UserRepository
 	attendanceUC   *AttendanceUseCase
-	enrollmentRepo ports.EnrollmentRepository
-	meetingRepo    ports.MeetingRepository
+	enrollmentRepo repository.EnrollmentRepository
+	meetingRepo    repository.MeetingRepository
+	settingsRepo   repository.SettingsRepository
 }
 
 func NewSyncUseCase(
-	deviceRepo ports.DeviceRepository,
-	userRepo ports.UserRepository,
+	deviceRepo repository.DeviceRepository,
+	userRepo repository.UserRepository,
 	attendanceUC *AttendanceUseCase,
-	enrollmentRepo ports.EnrollmentRepository,
+	enrollmentRepo repository.EnrollmentRepository,
 ) *SyncUseCase {
 	return &SyncUseCase{
 		deviceRepo:     deviceRepo,
@@ -36,8 +37,33 @@ func NewSyncUseCase(
 	}
 }
 
-func (uc *SyncUseCase) SetMeetingRepo(repo ports.MeetingRepository) {
+func (uc *SyncUseCase) SetMeetingRepo(repo repository.MeetingRepository) {
 	uc.meetingRepo = repo
+}
+
+func (uc *SyncUseCase) SetSettingsRepo(repo repository.SettingsRepository) {
+	uc.settingsRepo = repo
+}
+
+type RecognitionSettingsDTO struct {
+	RecognitionThreshold float64   `json:"recognition_threshold"`
+	DebounceSeconds      int       `json:"debounce_seconds"`
+	UpdatedAt            time.Time `json:"updated_at"`
+}
+
+func (uc *SyncUseCase) GetRecognitionSettings(ctx context.Context) (*RecognitionSettingsDTO, error) {
+	if uc.settingsRepo == nil {
+		return nil, fmt.Errorf("recognition settings repository is not configured")
+	}
+	settings, err := uc.settingsRepo.GetSettings(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return &RecognitionSettingsDTO{
+		RecognitionThreshold: settings.RecognitionThreshold,
+		DebounceSeconds:      settings.DebounceSeconds,
+		UpdatedAt:            settings.UpdatedAt,
+	}, nil
 }
 
 func (uc *SyncUseCase) GetActiveMeeting(ctx context.Context, deviceID string) (*entity.Meeting, error) {
@@ -263,13 +289,13 @@ func (uc *SyncUseCase) ProcessAttendanceEvents(ctx context.Context, deviceID str
 	return syncedIDs, nil
 }
 
-func (uc *SyncUseCase) ProcessUnrecognizedScans(ctx context.Context, deviceID string, scans []*entity.UnrecognizedScan) (int, error) {
-	count := 0
+func (uc *SyncUseCase) ProcessUnrecognizedScans(ctx context.Context, deviceID string, scans []*entity.UnrecognizedScan) ([]string, error) {
+	syncedIDs := make([]string, 0, len(scans))
 	for _, s := range scans {
 		s.DeviceID = deviceID
 		if err := uc.attendanceUC.SaveUnrecognized(ctx, s); err == nil {
-			count++
+			syncedIDs = append(syncedIDs, s.ID)
 		}
 	}
-	return count, nil
+	return syncedIDs, nil
 }

@@ -6,11 +6,12 @@ import (
 	"os"
 	"time"
 
-	"attendance-backend/internal/adapters/handler/http"
-	"attendance-backend/internal/adapters/repository/postgres"
-	"attendance-backend/internal/pkg/broker"
-	"attendance-backend/internal/pkg/ratelimit"
-	"attendance-backend/internal/pkg/token"
+	"attendance-backend/internal/config"
+	"attendance-backend/internal/delivery/http"
+	"attendance-backend/internal/infrastructure/auth/token"
+	"attendance-backend/internal/infrastructure/database/postgres"
+	"attendance-backend/internal/infrastructure/util/broker"
+	"attendance-backend/internal/infrastructure/util/ratelimit"
 	"attendance-backend/internal/usecase"
 )
 
@@ -19,33 +20,14 @@ func main() {
 	log.Println("🚀 Starting Face Recognition Backend (PostgreSQL)")
 	log.Println("==================================================")
 
-	databaseURL := os.Getenv("DATABASE_URL")
+	cfg := config.Load()
 
-	jwtSecret := os.Getenv("JWT_SECRET")
-	isProd := os.Getenv("ENV") == "production" || os.Getenv("GIN_MODE") == "release"
-	if jwtSecret == "" {
-		if isProd {
-			log.Fatalf("FATAL: JWT_SECRET environment variable is required in production mode.")
-		}
-		log.Println("⚠️ WARNING: JWT_SECRET is not set. Using fallback development key. DO NOT USE IN PRODUCTION.")
-		jwtSecret = "attendance-dev-fallback-secret-key-change-in-prod"
-	}
-
-	uploadDir := os.Getenv("UPLOAD_DIR")
-	if uploadDir == "" {
-		uploadDir = "data/enrollment_images"
-	}
-	_ = os.MkdirAll(uploadDir, 0755)
+	_ = os.MkdirAll(cfg.UploadDir, 0755)
 	_ = os.MkdirAll("data/uploads/avatars", 0755)
 	_ = os.MkdirAll("data/uploads/snapshots/unrecognized", 0755)
 
-	port := os.Getenv("PORT")
-	if port == "" {
-		port = "8443"
-	}
-
-	// 1. Adapters: PostgreSQL Database Initialization
-	pgDB, err := postgres.NewPostgresDB(databaseURL)
+	// 1. Infrastructure: PostgreSQL Database Initialization
+	pgDB, err := postgres.NewPostgresDB(cfg.DatabaseURL)
 	if err != nil {
 		log.Fatalf("Failed to initialize PostgreSQL database: %v", err)
 	}
@@ -53,6 +35,7 @@ func main() {
 	log.Println("🐘 PostgreSQL database connected and schema ready.")
 
 	adminRepo := postgres.NewAdminRepository(pgDB)
+	sessionRepo := postgres.NewAuthSessionRepository(pgDB)
 	deviceRepo := postgres.NewDeviceRepository(pgDB)
 	userRepo := postgres.NewUserRepository(pgDB)
 	attendanceRepo := postgres.NewAttendanceRepository(pgDB)
@@ -62,17 +45,18 @@ func main() {
 	meetingRepo := postgres.NewMeetingRepository(pgDB)
 
 	// 2. Infrastructure: Security Token Maker
-	tokenMaker := token.NewTokenMaker(jwtSecret)
+	tokenMaker := token.NewTokenMaker(cfg.JWTSecret)
 
 	// 3. Core: Use Cases
-	authUC := usecase.NewAuthUseCase(adminRepo, auditRepo, tokenMaker)
+	authUC := usecase.NewAuthUseCase(adminRepo, auditRepo, tokenMaker, sessionRepo)
 	deviceUC := usecase.NewDeviceUseCase(deviceRepo, auditRepo)
 	userUC := usecase.NewUserUseCase(userRepo, auditRepo)
 	meetingUC := usecase.NewMeetingUseCase(meetingRepo, deviceRepo, userRepo, auditRepo)
-	enrollmentUC := usecase.NewEnrollmentUseCase(enrollmentRepo, userRepo, uploadDir, auditRepo, deviceRepo)
+	enrollmentUC := usecase.NewEnrollmentUseCase(enrollmentRepo, userRepo, cfg.UploadDir, auditRepo, deviceRepo)
 	attendanceUC := usecase.NewAttendanceUseCase(attendanceRepo, auditRepo, userRepo, settingsRepo, deviceRepo, meetingUC, enrollmentUC)
 	syncUC := usecase.NewSyncUseCase(deviceRepo, userRepo, attendanceUC, enrollmentRepo)
 	syncUC.SetMeetingRepo(meetingRepo)
+	syncUC.SetSettingsRepo(settingsRepo)
 	auditUC := usecase.NewAuditUseCase(auditRepo)
 	settingsUC := usecase.NewSettingsUseCase(settingsRepo, auditRepo)
 
@@ -153,8 +137,26 @@ func main() {
 		}
 	}()
 
-	log.Printf("Server listening on :%s", port)
-	if err := router.Run(":" + port); err != nil {
+	// 10. Background Cleanup: Remove source images from expired enrollment jobs.
+	go func() {
+		cleanupExpiredJobs := func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			if err := enrollmentUC.CleanupExpiredJobs(ctx); err != nil {
+				log.Printf("Failed cleaning expired enrollment images: %v", err)
+			}
+		}
+
+		cleanupExpiredJobs()
+		ticker := time.NewTicker(5 * time.Minute)
+		defer ticker.Stop()
+		for range ticker.C {
+			cleanupExpiredJobs()
+		}
+	}()
+
+	log.Printf("Server listening on :%s", cfg.Port)
+	if err := router.Run(":" + cfg.Port); err != nil {
 		log.Fatalf("Server failed to run: %v", err)
 	}
 }

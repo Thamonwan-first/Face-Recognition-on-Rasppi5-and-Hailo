@@ -77,6 +77,20 @@ class Database:
         self.conn = conn
         self._lock = threading.Lock()
 
+    def get_sync_state_value(self, key: str) -> str | None:
+        with self._lock:
+            row = self.conn.execute("SELECT value FROM sync_state WHERE key = ?", (key,)).fetchone()
+        return row["value"] if row else None
+
+    def set_sync_state_values(self, values: dict[str, str]) -> None:
+        with self._lock:
+            with self.conn:
+                self.conn.executemany(
+                    "INSERT INTO sync_state (key, value) VALUES (?, ?) "
+                    "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                    values.items(),
+                )
+
     def load_active_gallery(self) -> list[dict]:
         """Load all users with embeddings (active and expired/suspended) into RAM."""
         sql = """

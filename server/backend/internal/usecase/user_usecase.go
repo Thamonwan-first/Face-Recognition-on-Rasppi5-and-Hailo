@@ -8,16 +8,16 @@ import (
 	"time"
 
 	"attendance-backend/internal/entity"
-	"attendance-backend/internal/ports"
+	"attendance-backend/internal/repository"
 	"github.com/google/uuid"
 )
 
 type UserUseCase struct {
-	userRepo  ports.UserRepository
-	auditRepo ports.AuditRepository
+	userRepo  repository.UserRepository
+	auditRepo repository.AuditRepository
 }
 
-func NewUserUseCase(userRepo ports.UserRepository, auditRepo ports.AuditRepository) *UserUseCase {
+func NewUserUseCase(userRepo repository.UserRepository, auditRepo repository.AuditRepository) *UserUseCase {
 	return &UserUseCase{
 		userRepo:  userRepo,
 		auditRepo: auditRepo,
