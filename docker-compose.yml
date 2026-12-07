@@ -14,12 +14,12 @@ services:
       - "8443:8443"
     environment:
       - DB_HOST=postgres
-      - DB_PORT=5432
-      - DB_USER=attendance_app
-      - DB_PASSWORD=changeme
-      - DB_NAME=attendance
+      - DB_PORT=${DB_PORT:-5432}
+      - DB_USER=${DB_USER:-attendance_app}
+      - DB_PASSWORD=${DB_PASSWORD:?Set DB_PASSWORD in the project .env file}
+      - DB_NAME=${DB_NAME:-attendance}
     env_file:
-      - ./server/backend/.env
+      - ./.env
     volumes:
       - server-data:/app/data         # Enrollment images & temporary uploads
       - ./server/certs:/app/certs:ro   # TLS certificates
@@ -40,7 +40,7 @@ services:
     environment:
       POSTGRES_DB: ${DB_NAME:-attendance}
       POSTGRES_USER: ${DB_USER:-attendance_app}
-      POSTGRES_PASSWORD: ${DB_PASSWORD:-changeme}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in the project .env file}
     ports:
       - "5432:5432"
     volumes:

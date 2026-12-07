@@ -2,7 +2,7 @@ import React from 'react';
 import { Routes, Route, Navigate } from 'react-router-dom';
 import Sidebar from './components/Sidebar';
 import ProtectedRoute from './components/ProtectedRoute';
-import { useRealtime } from './hooks/useRealtime';
+import { RealtimeProvider } from './hooks/useRealtime';
 import LoginPage from './pages/LoginPage';
 import DevicesPage from './pages/DevicesPage';
 import UsersPage from './pages/UsersPage';
@@ -17,26 +17,27 @@ import { useSessionActivity } from './hooks/useSessionActivity';
 
 function DashboardLayout() {
   useSessionActivity();
-  useRealtime();
 
   return (
-    <div className="app-container">
-      <Sidebar />
-      <main className="main-content">
-        <Routes>
-          <Route path="/" element={<Navigate to="/devices" replace />} />
-          <Route path="/devices" element={<DevicesPage />} />
-          <Route path="/users" element={<UsersPage />} />
-          <Route path="/enrollment" element={<EnrollmentPage />} />
-          <Route path="/attendance" element={<AttendancePage />} />
-          <Route path="/meetings" element={<MeetingsPage />} />
-          <Route path="/audit" element={<AuditPage />} />
-          <Route path="/admins" element={<AdminsPage />} />
-          <Route path="/settings" element={<SettingsPage />} />
-          <Route path="*" element={<Navigate to="/devices" replace />} />
-        </Routes>
-      </main>
-    </div>
+    <RealtimeProvider>
+      <div className="app-container">
+        <Sidebar />
+        <main className="main-content">
+          <Routes>
+            <Route path="/" element={<Navigate to="/devices" replace />} />
+            <Route path="/devices" element={<DevicesPage />} />
+            <Route path="/users" element={<UsersPage />} />
+            <Route path="/enrollment" element={<EnrollmentPage />} />
+            <Route path="/attendance" element={<AttendancePage />} />
+            <Route path="/meetings" element={<MeetingsPage />} />
+            <Route path="/audit" element={<AuditPage />} />
+            <Route path="/admins" element={<AdminsPage />} />
+            <Route path="/settings" element={<SettingsPage />} />
+            <Route path="*" element={<Navigate to="/devices" replace />} />
+          </Routes>
+        </main>
+      </div>
+    </RealtimeProvider>
   );
 }
 

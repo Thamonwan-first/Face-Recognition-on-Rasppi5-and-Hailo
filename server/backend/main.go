@@ -2,12 +2,18 @@ package main
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"log"
+	"net/http"
 	"os"
+	"os/signal"
+	"sync"
+	"syscall"
 	"time"
 
 	"attendance-backend/internal/config"
-	"attendance-backend/internal/delivery/http"
+	deliveryhttp "attendance-backend/internal/delivery/http"
 	"attendance-backend/internal/infrastructure/auth/token"
 	"attendance-backend/internal/infrastructure/database/postgres"
 	"attendance-backend/internal/infrastructure/util/broker"
@@ -16,6 +22,13 @@ import (
 )
 
 func main() {
+	if err := run(); err != nil {
+		log.Printf("Backend stopped with error: %v", err)
+		os.Exit(1)
+	}
+}
+
+func run() error {
 	log.Println("==================================================")
 	log.Println("🚀 Starting Face Recognition Backend (PostgreSQL)")
 	log.Println("==================================================")
@@ -29,7 +42,7 @@ func main() {
 	// 1. Infrastructure: PostgreSQL Database Initialization
 	pgDB, err := postgres.NewPostgresDB(cfg.DatabaseURL)
 	if err != nil {
-		log.Fatalf("Failed to initialize PostgreSQL database: %v", err)
+		return fmt.Errorf("initialize PostgreSQL database: %w", err)
 	}
 	defer pgDB.Close()
 	log.Println("🐘 PostgreSQL database connected and schema ready.")
@@ -64,17 +77,17 @@ func main() {
 	eventBroker := broker.NewEventBroker()
 
 	// 5. Adapters: HTTP Handlers
-	handlers := &http.Handlers{
-		Auth:       http.NewAuthHandler(authUC),
-		User:       http.NewUserHandler(userUC),
-		Attendance: http.NewAttendanceHandler(attendanceUC, eventBroker),
-		Meeting:    http.NewMeetingHandler(meetingUC, eventBroker),
-		Device:     http.NewDeviceHandler(deviceUC, eventBroker),
-		Sync:       http.NewSyncHandler(syncUC, eventBroker),
-		Enrollment: http.NewEnrollmentHandler(enrollmentUC, eventBroker, auditRepo, userRepo),
-		Audit:      http.NewAuditHandler(auditUC),
-		Realtime:   http.NewRealtimeHandler(eventBroker),
-		Settings:   http.NewSettingsHandler(settingsUC, eventBroker),
+	handlers := &deliveryhttp.Handlers{
+		Auth:       deliveryhttp.NewAuthHandler(authUC),
+		User:       deliveryhttp.NewUserHandler(userUC),
+		Attendance: deliveryhttp.NewAttendanceHandler(attendanceUC, eventBroker),
+		Meeting:    deliveryhttp.NewMeetingHandler(meetingUC, eventBroker),
+		Device:     deliveryhttp.NewDeviceHandler(deviceUC, eventBroker),
+		Sync:       deliveryhttp.NewSyncHandler(syncUC, eventBroker),
+		Enrollment: deliveryhttp.NewEnrollmentHandler(enrollmentUC, eventBroker, auditRepo, userRepo),
+		Audit:      deliveryhttp.NewAuditHandler(auditUC),
+		Realtime:   deliveryhttp.NewRealtimeHandler(eventBroker),
+		Settings:   deliveryhttp.NewSettingsHandler(settingsUC, eventBroker),
 	}
 
 	// 6. Infrastructure: In-Memory Token Bucket Rate Limiter
@@ -83,14 +96,28 @@ func main() {
 	defer rateLimiter.Close()
 
 	// 7. Router Setup
-	router := http.SetupRouter(handlers, tokenMaker, deviceUC, rateLimiter)
+	router := deliveryhttp.SetupRouter(handlers, tokenMaker, deviceUC, rateLimiter)
+
+	signalCtx, stopSignals := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stopSignals()
+
+	workerCtx, cancelWorkers := context.WithCancel(context.Background())
+	var workers sync.WaitGroup
 
 	// 8. Background Watcher: Instant Device Offline Detection (runs every 2s)
+	workers.Add(1)
 	go func() {
+		defer workers.Done()
 		ticker := time.NewTicker(2 * time.Second)
 		defer ticker.Stop()
-		for range ticker.C {
-			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		for {
+			select {
+			case <-workerCtx.Done():
+				return
+			case <-ticker.C:
+			}
+
+			ctx, cancel := context.WithTimeout(workerCtx, 2*time.Second)
 			res, err := pgDB.ExecContext(ctx, `
 				UPDATE devices 
 				SET status = 'offline' 
@@ -111,9 +138,11 @@ func main() {
 	}()
 
 	// 9. Background Watcher: Automatic Meeting Status Transitions (runs every 10s)
+	workers.Add(1)
 	go func() {
+		defer workers.Done()
 		// Run initial check on startup
-		initCtx, initCancel := context.WithTimeout(context.Background(), 5*time.Second)
+		initCtx, initCancel := context.WithTimeout(workerCtx, 5*time.Second)
 		if changed, err := meetingUC.AutoSyncStatuses(initCtx); err == nil && changed > 0 {
 			eventBroker.Publish(broker.Event{
 				Type:    "meeting",
@@ -124,23 +153,29 @@ func main() {
 
 		ticker := time.NewTicker(10 * time.Second)
 		defer ticker.Stop()
-		for range ticker.C {
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			changed, err := meetingUC.AutoSyncStatuses(ctx)
-			cancel()
-			if err == nil && changed > 0 {
-				eventBroker.Publish(broker.Event{
-					Type:    "meeting",
-					Payload: map[string]interface{}{"action": "status_auto_updated", "changed_count": changed},
-				})
+		for {
+			select {
+			case <-workerCtx.Done():
+				return
+			case <-ticker.C:
+				ctx, cancel := context.WithTimeout(workerCtx, 5*time.Second)
+				changed, err := meetingUC.AutoSyncStatuses(ctx)
+				cancel()
+				if err == nil && changed > 0 {
+					eventBroker.Publish(broker.Event{
+						Type:    "meeting",
+						Payload: map[string]interface{}{"action": "status_auto_updated", "changed_count": changed},
+					})
+				}
 			}
 		}
 	}()
 
 	// 10. Background Cleanup: Remove source images from expired enrollment jobs.
+	workers.Add(1)
 	go func() {
 		cleanupExpiredJobs := func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			ctx, cancel := context.WithTimeout(workerCtx, 30*time.Second)
 			defer cancel()
 			if err := enrollmentUC.CleanupExpiredJobs(ctx); err != nil {
 				log.Printf("Failed cleaning expired enrollment images: %v", err)
@@ -150,13 +185,53 @@ func main() {
 		cleanupExpiredJobs()
 		ticker := time.NewTicker(5 * time.Minute)
 		defer ticker.Stop()
-		for range ticker.C {
-			cleanupExpiredJobs()
+		for {
+			select {
+			case <-workerCtx.Done():
+				return
+			case <-ticker.C:
+				cleanupExpiredJobs()
+			}
 		}
 	}()
 
 	log.Printf("Server listening on :%s", cfg.Port)
-	if err := router.Run(":" + cfg.Port); err != nil {
-		log.Fatalf("Server failed to run: %v", err)
+	server := &http.Server{
+		Addr:    ":" + cfg.Port,
+		Handler: router,
 	}
+	serverErrors := make(chan error, 1)
+	go func() {
+		err := server.ListenAndServe()
+		if err != nil && !errors.Is(err, http.ErrServerClosed) {
+			serverErrors <- err
+			return
+		}
+		serverErrors <- nil
+	}()
+
+	var serverErr error
+	select {
+	case <-signalCtx.Done():
+		log.Println("Shutdown signal received.")
+	case serverErr = <-serverErrors:
+	}
+
+	cancelWorkers()
+
+	shutdownCtx, cancelShutdown := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancelShutdown()
+	if err := server.Shutdown(shutdownCtx); err != nil {
+		log.Printf("Graceful HTTP shutdown failed; forcing close: %v", err)
+		if closeErr := server.Close(); closeErr != nil {
+			log.Printf("Force-closing HTTP server failed: %v", closeErr)
+		}
+	}
+
+	workers.Wait()
+	if serverErr != nil {
+		return fmt.Errorf("HTTP server failed: %w", serverErr)
+	}
+	log.Println("Backend shutdown complete.")
+	return nil
 }

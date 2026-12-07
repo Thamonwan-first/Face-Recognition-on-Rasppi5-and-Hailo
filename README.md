@@ -9,7 +9,7 @@
 ระบบบันทึกเวลาเข้า-ออกงานของพนักงาน (~200 คน) ด้วยเทคโนโลยีการรู้จำใบหน้าแบบ Edge AI ทำงานประมวลผลบน Raspberry Pi 5 ร่วมกับโมดูลเร่งความเร็ว Hailo-8 (ไม่ส่งสตรีมภาพสดขึ้นคลาวด์ตามหลัก PDPA) มีสถาปัตยกรรมแบบ **Offline-First** เก็บบันทึกข้อมูลลงฐานข้อมูล SQLite ในเครื่องก่อนเสมอ และซิงก์ข้อมูลขึ้นเซิร์ฟเวอร์กลางเมื่อเชื่อมต่อเครือข่าย พร้อมแดชบอร์ดกลางสำหรับติดตามสถานะเครื่อง Kiosk ทุกจุด บริหารจัดการข้อมูลผู้ใช้ และตรวจสอบประวัติการลงเวลาแบบรวมศูนย์
 
 ระบบได้รับการพัฒนาให้มีความสมบูรณ์ระดับองค์กร พร้อมฟังก์ชันสำคัญ:
-* **Dual-Ensemble Passive Anti-Spoofing:** ป้องกันการนำภาพถ่ายหรือหน้าจอสมาร์ตโฟนมาสแกนแทนกันด้วยการผสาน 2 โมเดล AI (MiniFASNetV2 ถ่วงน้ำหนัก 0.80 ร่วมกับ MiniFASNetV1SE ถ่วงน้ำหนัก 0.20 ที่ Threshold 0.60) ทำงานร่วมกับกล้อง Native RGB Pipeline แสดงผลสีผิวเป็นธรรมชาติ
+* **Passive Anti-Spoofing:** รองรับการใช้โมเดล ONNX MiniFASNetV2 และ MiniFASNetV1SE (Threshold เริ่มต้น 0.60) เมื่อมีไฟล์โมเดลที่โค้ดโหลดได้อยู่ใน `kiosk/models/`; หากไม่มีไฟล์ ระบบจะบันทึกคำเตือนและปิดการตรวจจับคนจริง การป้องกันภาพปลอมต้องประเมินด้วยชุดทดสอบจริง
 * **Scheduled Meeting Check-In & Device Modes:** ระบบสแกนหน้าลงทะเบียนเข้าประชุมตามวาระที่กำหนดไว้ล่วงหน้า แยกขาดจากตารางลงเวลาทำงานหลักโดยสมบูรณ์ (Complete Isolation) มีระบบคำนวณและเปลี่ยนสถานะการประชุมตามเวลาจริงอัตโนมัติ (`scheduled` ➔ `ongoing` ➔ `completed`) พร้อมรายงานผลแบบ Real-time และส่งออกรายงานการประชุมเป็น **PDF พร้อมรูปถ่ายสแกนใบหน้าจริง**
 * **Contract & Inactive Handling:** ตรวจสอบวันสิ้นสุดสัญญาจ้าง (`end_date`) และสถานะพนักงานอัตโนมัติ หากหมดอายุสัญญาจ้าง หน้าจอ Kiosk จะแสดงการ์ดสีแดงแจ้งเตือน `"หมดอายุสัญญาจ้าง"` พร้อมข้อความ `"ไม่บันทึกเวลาเข้า-ออก"` โดยระบบจะส่งภาพถ่ายหลักฐานเข้าแดชบอร์ดเพื่อให้ HR ตรวจสอบ แต่ไม่บันทึกเวลาเข้าและเวลาออก
 * **Two-Column Visual Audit Snapshots:** หน้าประวัติการลงเวลาแยกคอลัมน์ **"รูปสแกนเข้า"** และ **"รูปสแกนออก"** เป็น 2 ช่องชัดเจน พร้อมความสามารถคลิกขยายดูภาพสแนปช็อตขนาดใหญ่ (Zoom Modal)
@@ -92,6 +92,7 @@
 
 ```text
 .
+├── .env.example                # ตัวอย่างคอนฟิกฝั่ง Server และ Docker Compose (PostgreSQL, JWT, Storage)
 ├── Caddyfile                   # การตั้งค่า Caddy Reverse Proxy + Static Web Serving
 ├── docker-compose.yml          # คอนฟิกบริการ Server, PostgreSQL และ Caddy
 ├── document/                   ← โฟลเดอร์เอกสารและรายงานโครงงาน (.docx)
@@ -117,8 +118,9 @@
 │   │   └── arcface_mobilefacenet.hef # สกัดเวกเตอร์เอกลักษณ์ใบหน้า 512 มิติ
 │   ├── scripts/
 │   │   ├── download_models.sh  # สคริปต์ดาวน์โหลดโมเดลทางการจาก Hailo Model Zoo S3
-│   │   ├── run_detector.py     # สคริปต์ทดสอบตรวจจับใบหน้าและ 5 Landmarks สดผ่านกล้อง
+│   │   ├── install_service.sh  # สคริปต์ติดตั้ง systemd service สำหรับเปิด Kiosk อัตโนมัติ
 │   │   └── setup.sh            # สคริปต์เตรียม Virtualenv และ Dependency
+│   ├── tests/                  # ชุดทดสอบ Pytest (Pipeline, Anti-Spoof, Sync, UI)
 │   ├── ui/                     # ส่วนติดต่อผู้ใช้ PyQt5 (Portrait 480×800)
 │   │   ├── __init__.py
 │   │   ├── app.py              # หน้าจอลงเวลาโทนขาวครีมมินิมอล แสดงนาฬิกา กล้อง และการ์ดผลการสแกน
@@ -135,16 +137,21 @@
     ├── backend/                # ซอร์สโค้ด API เซิร์ฟเวอร์กลาง (Go Clean Architecture)
     │   ├── main.go             # Composition Root (Dependency Injection) & Bootstrapping
     │   ├── internal/
-    │   │   ├── entity/         # Core Entities (user, device, attendance, admin, unrecognized)
-    │   │   ├── ports/          # Interface Contracts (Repositories & Services)
-    │   │   ├── usecase/        # Business Logic (Auth, User, Attendance, Sync, Device, Broker)
-    │   │   ├── adapters/
-    │   │   │   ├── repository/ # PostgreSQL Implementation (pgx/v5 & database/sql)
-    │   │   │   └── handler/    # HTTP Web Handlers & Gin Router
-    │   │   └── pkg/            # Utility helpers (Hasher, JWT Token Maker, Rate Limiter)
+    │   │   ├── config/         # โหลดตัวแปรแวดล้อมและตรวจความพร้อม Production
+    │   │   ├── entity/         # Core Entities (admin, attendance, device, enrollment, meeting, settings, user)
+    │   │   ├── repository/     # Interface Contracts สำหรับคลังข้อมูล
+    │   │   ├── usecase/        # Business Logic (Auth, User, Attendance, Meeting, Sync, Device, Enrollment, Audit, Settings)
+    │   │   ├── delivery/
+    │   │   │   └── http/       # Gin HTTP Handlers, Router, SSE & Rate-Limit Middleware
+    │   │   └── infrastructure/
+    │   │       ├── auth/       # Hasher (bcrypt/SHA-256) และ JWT Token Maker
+    │   │       ├── database/
+    │   │       │   └── postgres/ # PostgreSQL Repositories, Embedded Migrations (migrations/*.sql) & Seed
+    │   │       └── util/       # SSE Event Broker และ Token Bucket Rate Limiter
+    │   ├── scripts/
+    │   │   └── cleanup_snapshots.sh # สคริปต์ล้างไฟล์สแนปช็อตเก่าตามระยะเวลาที่กำหนด
     │   ├── Dockerfile          # Multi-stage Docker build สำหรับ Go Binary
-    │   ├── go.mod / go.sum     # รายการโมดูล Go
-    │   └── .env.example        # ตัวอย่างคอนฟิก PostgreSQL, JWT และ Storage
+    │   └── go.mod / go.sum     # รายการโมดูล Go
     ├── frontend/               # หน้าเว็บแดชบอร์ดจัดการระบบ (React 18 + Vite)
     │   ├── src/
     │   │   ├── api.js          # HTTP Client พร้อมส่ง JWT Token
@@ -184,10 +191,10 @@ pip install opencv-python
 # 3. เตรียมไฟล์คอนฟิก
 cp .env.example .env
 
-# 4. ทดสอบรันตรวจจับใบหน้าผ่านกล้อง Webcam (หรือภาพจำลอง)
-python scripts/run_detector.py
+# 4. รันชุดทดสอบเบื้องต้นของฝั่ง Kiosk (ถ้าติดตั้ง pytest แล้ว)
+pytest
 
-# 5. หรือทดสอบเปิดหน้าจอ Kiosk UI เต็มรูปแบบ (PyQt5 Portrait 480x800)
+# 5. เปิดหน้าจอ Kiosk UI เต็มรูปแบบ (PyQt5 Portrait 480x800)
 python main.py
 ```
 
@@ -217,11 +224,8 @@ chmod +x scripts/download_models.sh
 # 3. ตั้งค่าคอนฟิก Kiosk
 nano .env
 
-# 4. ทดสอบรันตรวจจับใบหน้าด้วยชิป Hailo-8 ผ่านกล้อง Camera Module 3
+# 4. รันโปรแกรมหลักของ Kiosk เพื่อใช้งานจริงด้วยชิป Hailo-8 และกล้อง Camera Module 3
 source venv/bin/activate
-python scripts/run_detector.py
-
-# 5. รันโปรแกรมหลักของ Kiosk เพื่อให้บริการลงเวลา
 python main.py
 ```
 
@@ -229,91 +233,32 @@ python main.py
 
 ### ค. การรันเซิร์ฟเวอร์กลางและแดชบอร์ด (Central Server & Dashboard)
 
-#### รันเซิร์ฟเวอร์ด้วย Docker Compose (แนะนำสำหรับการใช้งานจริง)
-```bash
-# คัดลอกและตั้งค่าคอนฟิกเซิร์ฟเวอร์ Backend
-cp server/backend/.env.example server/backend/.env
+#### วิธีติดตั้งและรันด้วย Docker Compose
 
-# รัน PostgreSQL + Go Backend Server + Caddy Reverse Proxy ในคำสั่งเดียว
-docker compose up -d
+ติดตั้ง Docker Engine และ Docker Compose Plugin ก่อน จากนั้นเปิดเทอร์มินัลที่โฟลเดอร์หลักของโปรเจกต์ แล้วเตรียมไฟล์ตั้งค่า:
+```bash
+cp .env.example .env
+openssl rand -hex 32
 ```
 
-#### การรันแบบแยกโหมดพัฒนา (Standalone Development)
+ไฟล์ตัวอย่างตั้ง `ENV=production` และเว้นค่า secret ไว้เพื่อไม่ให้เผลอใช้ค่าตัวอย่างเป็น credential จริง รันคำสั่ง `openssl` สองครั้ง แล้วนำค่าสุ่มที่ได้ไปใส่ใน `.env` โดยใช้ **คนละค่า** สำหรับ `DB_PASSWORD` และ `JWT_SECRET` จากนั้นกำหนด `ADMIN_DEFAULT_PASSWORD` เป็นรหัสผ่านเริ่มต้นที่คาดเดายากก่อนเริ่มระบบ:
 ```bash
-# 1. รัน Backend API (Go Clean Architecture + PostgreSQL)
-cd server/backend
-# ตรวจสอบว่า PostgreSQL รันอยู่ (port 5432)
-go run main.go
-# หรือคอมไพล์เป็นไบนารี: go build -o bin/server main.go && ./bin/server
+docker compose up -d --build
+```
 
-# 2. รัน Frontend Dashboard (React 18 + Vite)
-cd ../frontend
-npm install
-npm run dev
-# เข้าใช้งานผ่านเบราว์เซอร์: http://localhost:5173/login
+Docker Compose โหลด `.env` จากโฟลเดอร์หลักให้อัตโนมัติ และใช้ค่าร่วมกันระหว่าง PostgreSQL กับ Go Backend ไม่ต้องรัน `set -a` หรือสั่งรัน Backend แยกเอง ระบบจะแจ้งข้อผิดพลาดหากไม่ได้กำหนด `DB_PASSWORD`
+
+เมื่อ Backend เริ่มทำงาน ระบบจะตรวจและใช้ PostgreSQL migrations ที่ยังไม่เคยรัน โดย migration เริ่มต้นสร้างตาราง/คอลัมน์ที่ขาดและบันทึกเวอร์ชันไว้ใน `schema_migrations` ไม่ลบตารางหรือข้อมูลเดิม
+
+ตรวจสอบสถานะและดู log:
+```bash
+docker compose ps
+docker compose logs -f server
+```
+
+เมื่อเริ่มระบบแล้ว เปิดแดชบอร์ดที่ `http://localhost` บนเครื่องเซิร์ฟเวอร์ หรือ `http://<IP-ของเครื่องเซิร์ฟเวอร์>` จากเครื่องอื่นในเครือข่าย หากต้องการหยุดบริการ:
+```bash
+docker compose down
 ```
 
 ---
-
-## 🔒 ความปลอดภัยและนโยบายความเป็นส่วนตัว (PDPA Compliance)
-
-* **ไม่จัดเก็บภาพถ่ายใบหน้าสดเป็นวิดีโอ:** ประมวลผลใบหน้าและแปลงเป็นเวกเตอร์ตัวเลข (Embedding 512 มิติ) ทันทีบนอุปกรณ์ Edge โดยไม่สตรีมวิดีโอสดขึ้นคลาวด์
-* **การลงทะเบียนผ่านเว็บ:** ภาพถ่ายที่ส่งจากแดชบอร์ดจะถูกพักไว้ชั่วคราวเพื่อส่งให้ชิป AI แปลงเป็นเวกเตอร์ก่อนจะถูกลบทำลายทันที (TTL ไม่เกิน 24 ชั่วโมง)
-* **สิทธิ์ในการลบข้อมูล (Right to Erasure):** เมื่อลบพนักงานออกจากเซิร์ฟเวอร์ ระบบจะกระจายคำสั่ง Soft Delete ไปยัง Kiosk ทุกเครื่องเพื่อนำเวกเตอร์และรูปภาพโปรไฟล์ออกจากฐานข้อมูลท้องถิ่น
-* **การสื่อสารปลอดภัย:** ส่งข้อมูลผ่านโปรโตคอล HTTPS ภายในเครือข่ายองค์กร พร้อมระบบยืนยันสิทธิ์ API Key รายอุปกรณ์และตรวจสอบ CA Certificate
-
----
-
-## 📅 แผนการดำเนินงาน 16 สัปดาห์ (16-Week Roadmap)
-
-| สัปดาห์ | รายละเอียดงาน | สถานะ |
-|---|---|:---:|
-| **1-2** | กำหนดขอบเขตโครงการ, ประกอบและตั้งค่า Pi 5 / Hailo-8 / Camera / OS, วางโครงสร้างโปรเจกต์ | ✅ เรียบร้อย |
-| **3-4** | ติดตั้ง Face Detection (SCRFD) และ 5-Point Alignment บนชิป Hailo-8, สคริปต์ตรวจจับสด, Fallback บนคอมพิวเตอร์ | ✅ เรียบร้อย |
-| **5-6** | ติดตั้ง Feature Extraction (ArcFace MobileFaceNet), ระบบแปลงและจับคู่เวกเตอร์ใบหน้า, ฐานข้อมูล SQLite WAL | ✅ เรียบร้อย |
-| **7-8** | ปรับจูน Cosine Similarity Threshold, ระบบเปรียบเทียบใบหน้า Matcher, ส่งมอบ MVP กลางภาค | ✅ เรียบร้อย |
-| **8-9** | ออกแบบ Database Schema และสร้าง REST API สำหรับ Kiosk Data Sync | ✅ เรียบร้อย |
-| **9-10** | พัฒนา PyQt5 Touchscreen UI สำหรับจอแสดงผล 7 นิ้วแนวตั้ง (Portrait 480x800), ระบบไร้สัมผัส First-In Last-Out | ✅ เรียบร้อย |
-| **10-11** | พัฒนาระบบ Offline-first Sync (Outbox Worker, User Pull Sync, Heartbeat, Timezone Reconciliation) | ✅ เรียบร้อย |
-| **11-13** | พัฒนา แดชบอร์ดกลางด้วย React 18 + Vite (Devices, Users, Attendance Log, Analytics, Audit) | ✅ เรียบร้อย |
-| **13-14** | รีแฟคเตอร์ Backend สู่ **Go Clean Architecture + PostgreSQL ล้วน**, ปรับปรุง Big O & Security Audit | ✅ เรียบร้อย |
-| **14-15** | พัฒนาระบบสัญญาจ้างพนักงาน (เริ่มงาน-หมดสัญญา), ระบบจัดการผู้ดูแลและสิทธิ์รายเมนู (Granular RBAC), ปรับปรุงความปลอดภัย | ✅ เรียบร้อย |
-| **15-16** | พัฒนาระบบจัดการใบหน้าที่ไม่รู้จัก (Unrecognized Scans), ระบบภาพถ่ายสแนปช็อตยืนยันตัวตน, ปรับโฉม UI ขาวครีมพร้อมรูปโปรไฟล์, ระบบตรวจจับออฟไลน์ 10 วินาที, จัดทำเล่มรายงาน 5 บทฉบับสมบูรณ์ | ✅ เรียบร้อย |
-| **16** | นำเสนอโครงงานสหกิจศึกษาและส่งมอบระบบฉบับสมบูรณ์ | ✅ สมบูรณ์พร้อมส่งมอบ |
-
----
-
-## 🛡️ สถานะการปรับปรุงระบบและความปลอดภัย (Security & Performance Status)
-
-### ✅ ปรับปรุงและแก้ไขเรียบร้อยแล้ว (Resolved)
-
-| รายการ | การปรับปรุง | ผลลัพธ์ |
-|---|---|---|
-| **Unrecognized Scans Workflow** | ตรวจจับใบหน้าที่สแกนไม่รู้จัก ส่งเข้า Outbox พร้อมภาพถ่าย ให้แอดมินเลือกจับคู่หรือสร้างผู้ใช้ใหม่ | ลดปัญหาพนักงานสแกนไม่ผ่าน เพิ่มความยืดหยุ่นให้ฝ่ายบุคคลลงทะเบียนพนักงานใหม่จากหน้างานได้ทันที |
-| **Visual Attendance Snapshots** | บันทึกภาพสแนปช็อตขณะสแกนเข้า-ออกงาน แนบเข้ากับ Event และเปิดดูภาพขยายบนแดชบอร์ดได้ | มีหลักฐานทางสายตายืนยันตัวตนจริง ตรวจสอบย้อนหลังได้ ป้องกันการสวมสิทธิ์หรือทุจริต |
-| **Instant 10s Offline Detection** | ปรับรอบตรวจจับสถานะ Kiosk บนแดชบอร์ดด้วย SSE Broadcast และ Polling 3 วินาที | ผู้ดูแลระบบรับทราบสถานะเมื่อเครื่องสแกนหลุดการเชื่อมต่อภายใน 10 วินาที ทันต่อการแก้ไขปัญหา |
-| **Warm Minimalist Kiosk UI** | ปรับโฉมหน้าจอ Kiosk โทนขาวครีม (`#F9F7F2`), ฟอนต์ Kanit, กรอบมุม Minimal Brackets และแสดงรูปโปรไฟล์ | หน้าจอดูทันสมัย สบายตา พรีเมียม เป็นกันเอง และให้การยืนยันตัวตนแก่พนักงานอย่างชัดเจน |
-| **Device Auth Complexity** | เปลี่ยนจาก bcrypt O(N) loop มาใช้ **SHA-256 + Index** | ลดจาก $O(N)$ (~70ms ต่อ Kiosk) เหลือ $O(1)$ lookup ทันที ป้องกันปัญหา CPU 100% เมื่อมีเครื่องจำนวนมาก |
-| **Attendance Multi-shift / Lunch Return** | กรองเฉพาะ `status = 'open'` ในการจับคู่เวลา First-In, Last-Out | ไม่อ่านทับบันทึกเดิม พนักงานสแกนพักเที่ยงหรือทำงานกะย่อยบันทึกเวลาได้ถูกต้องครบถ้วน |
-| **Database Architecture** | ย้ายเซิร์ฟเวอร์หลักมาใช้ **PostgreSQL ล้วน** | แก้ปัญหา SQLite Database Lock บน Server, รองรับ Kiosk และ Concurrency สูง |
-| **Face Matcher Optimization** | เวกเตอร์ไรซ์ด้วย **NumPy BLAS Dot Product** | เปลี่ยนจากลูป $O(N)$ ใน Python เป็น Matrix Math ความเร็วสูง ใช้เวลา <1ms บนแกลเลอรีขนาดใหญ่ |
-| **Kiosk Outbox Purge** | เพิ่ม Daily Cleanup ลบประวัติที่ซิงก์แล้วเกิน 7 วัน | ป้องกันฐานข้อมูล SQLite บน MicroSD Card ขยายตัวจนหน่วยความจำเต็ม |
-| **User Sync N+1 Query & Local Avatars** | รวม User ข้อมูลและไบต์ Embedding ด้วย `LEFT JOIN` พร้อมดาวน์โหลด Avatar มาแคช | ซิงก์ข้อมูลพนักงานทั้งหมดได้ใน 1 Roundtrip และแสดงภาพโปรไฟล์บนจอ Kiosk ได้ทันทีโดยไม่ต้องต่อเน็ต |
-| **JWT & Secret Enforcement** | บังคับระบุ `JWT_SECRET` ใน Production | เซิร์ฟเวอร์จะปฏิเสธการเริ่มทำงานทันทีหากไม่ตั้งค่าความปลอดภัย ป้องกันการปลอมแปลง Token |
-| **Kiosk HTTPS Verification** | รองรับการตรวจสอบ CA Certificate ผ่านคอนฟิก `ssl_verify` | ป้องกันการโจมตีแบบ Man-in-the-Middle (MITM) ระหว่างส่งเวกเตอร์และเหตุการณ์ |
-| **Contract Period Control** | เพิ่ม `start_date` และ `end_date` พร้อมระงับสิทธิ์ที่เซิร์ฟเวอร์ | พนักงานที่ยังไม่เริ่มงานหรือหมดสัญญาจะถูกระงับการสแกนหน้าอัตโนมัติ โดยข้อมูลยังคงอยู่ในระบบเพื่อต่อสัญญา |
-| **Granular Menu Permissions** | ระบบสิทธิ์ผู้ดูแลแดชบอร์ดแบบเลือกเปิด-ปิดเมนูอิสระ (RBAC) | กำหนดสิทธิ์รายบุคคลผ่าน Checkbox ป้องกันระดับ Go Middleware (`403 Forbidden`) พร้อมฟังก์ชันเปลี่ยนรหัสผ่าน |
-| **Routing & UI Modernization** | ปรับเส้นทางเข้าสู่ระบบตรงที่ `/login`, ฟอนต์ Kanit ทั่วระบบ และทำความสะอาดภาษา | เว็บไซต์สะอาดตา เป็นทางการ ไร้อิโมจิและวงเล็บภาษาอังกฤษ ตอบสนองรวดเร็ว |
-| **Dashboard Realtime Update** | สตรีมข้อมูลสดผ่าน Server-Sent Events (SSE) `/api/realtime/stream` | อัปเดตสถิติและเหตุการณ์ลงเวลาทันทีแบบ Real-time โดยไม่ต้อง Polling ถี่ๆ ลดโหลดฐานข้อมูล |
-| **Kiosk Systemd Service** | ไฟล์ `attendance-kiosk.service` และสคริปต์ติดตั้งอัตโนมัติ | รันแอป Kiosk ทันทีเมื่อเปิดเครื่อง Raspberry Pi พร้อม Auto-restart หากแอปปิดตัวลง |
-| **Rate Limiting Middleware** | In-Memory Token Bucket ใน Go Gin | ป้องกันการโจมตี Brute-force และ Request Flooding (20 req/s, burst 40) พร้อมข้อยกเว้นสำหรับ Device API Key |
-| **Device IP Auto-Detection** | ตรวจจับและบันทึก IP ของเครื่อง Kiosk อัตโนมัติจาก Heartbeat และ Request | แอดมินตรวจสอบที่อยู่ IP ของเครื่องสแกนทุกจุดผ่านแดชบอร์ดได้ทันที แม้เครื่องย้าย Wi-Fi |
-| **Dynamic Work Time Settings** | หน้าต่างตั้งค่าระบบและบัญชีผู้ใช้รวมศูนย์ผ่านไอคอนฟันเฟือง ⚙️ | ปรับเวลาเข้า-ออกงานมาตรฐาน, ชม. ขั้นต่ำ และเกณฑ์ Cosine Threshold ใบหน้าผ่านหน้าเว็บได้โดยไม่ต้องแก้โค้ด |
-| **Touchless Kiosk Lockdown** | โหมดไร้สัมผัส Frameless Kiosk Lock + Auto-Hide Cursor | ล็อกหน้าจอเต็มจอห้ามปัด/ย่อหลุดไป Desktop, เพิกเฉยต่อการแตะจอ, และซ่อนลูกศรเมาส์อัตโนมัติเมื่ออยู่นิ่ง |
-
----
-
-## ⚪ แผนพัฒนาเพิ่มเติม (Future Enhancements)
-
-- [ ] รองรับการแจ้งเตือนพนักงานผ่าน LINE Notify / Telegram เมื่อมีการสแกนบันทึกเวลา
-- [ ] เพิ่มระบบสำรองฐานข้อมูล PostgreSQL อัตโนมัติไปยัง Cloud Storage / S3

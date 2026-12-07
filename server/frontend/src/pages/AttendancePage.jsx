@@ -3,6 +3,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api';
 import { formatThaiDate, formatThaiTime } from '../utils/date';
 import { DIVISIONS, TITLE_PREFIXES } from './UsersPage';
+import { useRealtimeStatus } from '../hooks/useRealtime';
 
 function toTimeInputValue(dateStr) {
   if (!dateStr) return '';
@@ -15,6 +16,7 @@ function toTimeInputValue(dateStr) {
 
 export default function AttendancePage() {
   const queryClient = useQueryClient();
+  const isRealtimeConnected = useRealtimeStatus();
   const [startDate, setStartDate] = useState(new Date().toISOString().slice(0, 10)); // เริ่มต้นด้วยวันนี้
   const [endDate, setEndDate] = useState('');
   const [searchTerm, setSearchTerm] = useState('');
@@ -82,7 +84,7 @@ export default function AttendancePage() {
       const query = params.toString() ? `?${params.toString()}` : '';
       return api.get(`/api/attendance/pairs${query}`);
     },
-    refetchInterval: 3000,
+    refetchInterval: isRealtimeConnected ? false : 3000,
   });
 
   // 1.5 Fetch Raw Scan Events (Log การสแกนทั้งหมด ทุกครั้งที่แตะหน้า)
@@ -98,14 +100,14 @@ export default function AttendancePage() {
       return api.get(`/api/attendance/events${query}`);
     },
     enabled: activeView === 'LOGS',
-    refetchInterval: 3000,
+    refetchInterval: isRealtimeConnected ? false : 3000,
   });
 
   // 2. Fetch Unrecognized Scans
   const { data: unrecognizedScans, isLoading: isUnrecLoading } = useQuery({
     queryKey: ['unrecognized_scans'],
     queryFn: () => api.get('/api/attendance/unrecognized?resolved=false'),
-    refetchInterval: 3000,
+    refetchInterval: isRealtimeConnected ? false : 3000,
   });
 
   // 3. Fetch devices for dropdown filter

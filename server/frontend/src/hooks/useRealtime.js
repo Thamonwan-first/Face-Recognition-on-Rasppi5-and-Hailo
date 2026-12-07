@@ -1,20 +1,48 @@
-import { useEffect } from 'react';
+import { createContext, createElement, useContext, useEffect, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { api } from '../api';
 import { getAccessToken } from '../auth';
 
 const RECONNECT_DELAY_MS = 3000;
+const RealtimeStatusContext = createContext(false);
+
+const ATTENDANCE_QUERY_KEYS = [
+  'attendance_pairs',
+  'attendance_summary',
+  'attendance_events',
+  'unrecognized_scans',
+];
+
+export function RealtimeProvider({ children }) {
+  const isConnected = useRealtime();
+  return createElement(
+    RealtimeStatusContext.Provider,
+    { value: isConnected },
+    children,
+  );
+}
+
+export function useRealtimeStatus() {
+  return useContext(RealtimeStatusContext);
+}
 
 export function useRealtime() {
   const queryClient = useQueryClient();
+  const [isConnected, setIsConnected] = useState(false);
 
   useEffect(() => {
     const controller = new AbortController();
     let reconnectTimeout;
 
+    const invalidateAttendanceQueries = () => {
+      ATTENDANCE_QUERY_KEYS.forEach((queryKey) => {
+        queryClient.invalidateQueries({ queryKey: [queryKey] });
+      });
+    };
+
     const invalidateEvent = (eventName) => {
       const queries = {
-        attendance: ['attendance_pairs', 'attendance_summary', 'attendance_events'],
+        attendance: ATTENDANCE_QUERY_KEYS,
         device: ['devices', 'devices_status'],
         enrollment: ['enrollment_jobs', 'pending_enrollments', 'users'],
         meeting: ['meetings', 'meeting_attendees'],
@@ -43,6 +71,9 @@ export function useRealtime() {
         throw new Error('Realtime stream response has no body');
       }
 
+      setIsConnected(true);
+      invalidateAttendanceQueries();
+
       const reader = response.body.getReader();
       const decoder = new TextDecoder();
       let buffer = '';
@@ -61,6 +92,7 @@ export function useRealtime() {
           }
         }
       } finally {
+        setIsConnected(false);
         reader.releaseLock();
       }
     };
@@ -70,6 +102,7 @@ export function useRealtime() {
         await consumeStream();
       } catch (err) {
         if (!controller.signal.aborted) {
+          setIsConnected(false);
           console.error('Realtime connection failed:', err);
         }
       }
@@ -84,4 +117,6 @@ export function useRealtime() {
       window.clearTimeout(reconnectTimeout);
     };
   }, [queryClient]);
+
+  return isConnected;
 }

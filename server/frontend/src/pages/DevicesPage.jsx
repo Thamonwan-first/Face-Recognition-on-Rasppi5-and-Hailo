@@ -3,7 +3,6 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api';
 import StatusBadge from '../components/StatusBadge';
 import { formatThaiDateTime } from '../utils/date';
-import { useRealtime } from '../hooks/useRealtime';
 
 const INITIAL_DEVICE_FORM = {
   id: '',
@@ -15,8 +14,6 @@ const INITIAL_DEVICE_FORM = {
 
 export default function DevicesPage() {
   const queryClient = useQueryClient();
-  useRealtime();
-
   const [showAddModal, setShowAddModal] = useState(false);
   const [formData, setFormData] = useState(INITIAL_DEVICE_FORM);
   const [newKeyData, setNewKeyData] = useState(null);

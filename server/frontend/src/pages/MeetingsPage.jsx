@@ -1,7 +1,6 @@
 import React, { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api';
-import { useRealtime } from '../hooks/useRealtime';
 import { formatThaiDateTime } from '../utils/date';
 
 const INITIAL_MEETING_FORM = {
@@ -18,8 +17,6 @@ const INITIAL_MEETING_FORM = {
 
 export default function MeetingsPage() {
   const queryClient = useQueryClient();
-  useRealtime();
-
   const [selectedMeetingId, setSelectedMeetingId] = useState(null);
   const [showModal, setShowModal] = useState(false);
   const [editMeetingData, setEditMeetingData] = useState(null);

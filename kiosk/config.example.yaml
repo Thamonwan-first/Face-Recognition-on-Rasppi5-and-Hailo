@@ -37,7 +37,6 @@ sync:
   interval_seconds: 3
   batch_size: 50
   user_sync_interval_seconds: 30
-  heartbeat_interval_seconds: 60
 
 database:
   path: "data/kiosk.db"
