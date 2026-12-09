@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strings"
 	"time"
 
 	"attendance-backend/internal/infrastructure/auth/hasher"
@@ -41,25 +42,34 @@ func NewPostgresDB(databaseURL string) (*sql.DB, error) {
 	return db, nil
 }
 
-func seedDefaults(db *sql.DB) error {
-	isProd := os.Getenv("ENV") == "production" || os.Getenv("GIN_MODE") == "release"
+func resolveDefaultAdminPassword() (string, error) {
+	defaultPass := strings.TrimSpace(os.Getenv("ADMIN_DEFAULT_PASSWORD"))
+	if defaultPass == "" {
+		return "", fmt.Errorf("ADMIN_DEFAULT_PASSWORD environment variable is required to initialize the default admin account")
+	}
+	return defaultPass, nil
+}
 
+func seedDefaults(db *sql.DB) error {
 	var count int
-	_ = db.QueryRow("SELECT COUNT(*) FROM admins WHERE username = 'admin'").Scan(&count)
+	if err := db.QueryRow("SELECT COUNT(*) FROM admins WHERE username = 'admin'").Scan(&count); err != nil {
+		return fmt.Errorf("failed to check existing admin account: %w", err)
+	}
 	if count == 0 {
-		defaultPass := os.Getenv("ADMIN_DEFAULT_PASSWORD")
-		if defaultPass == "" {
-			if isProd {
-				return fmt.Errorf("ADMIN_DEFAULT_PASSWORD environment variable is required in production mode")
-			}
-			defaultPass = "admin1234"
-			fmt.Println("⚠️ NOTICE: Created default admin 'admin' with initial password 'admin1234'. Change this immediately.")
+		defaultPass, err := resolveDefaultAdminPassword()
+		if err != nil {
+			return err
 		}
-		hash, _ := hasher.HashPassword(defaultPass)
-		_, _ = db.Exec(
+		hash, err := hasher.HashPassword(defaultPass)
+		if err != nil {
+			return fmt.Errorf("failed to hash default admin password: %w", err)
+		}
+		if _, err := db.Exec(
 			"INSERT INTO admins (id, username, password_hash, role, permissions, created_at) VALUES ($1, $2, $3, $4, $5, CURRENT_TIMESTAMP)",
 			"admin-default-uuid", "admin", hash, "admin", `["*"]`,
-		)
+		); err != nil {
+			return fmt.Errorf("failed to create default admin account: %w", err)
+		}
 	} else {
 		_, _ = db.Exec("UPDATE admins SET permissions = '[\"*\"]' WHERE username = 'admin' AND (permissions IS NULL OR permissions = '' OR permissions = '[]')")
 	}

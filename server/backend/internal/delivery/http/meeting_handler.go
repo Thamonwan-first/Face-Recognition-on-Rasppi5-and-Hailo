@@ -32,7 +32,7 @@ func (h *MeetingHandler) List(c *gin.Context) {
 
 	meetings, err := h.meetingUC.List(c.Request.Context(), date, status, deviceID)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		respondInternalError(c, err)
 		return
 	}
 	c.JSON(http.StatusOK, meetings)
@@ -101,7 +101,7 @@ func (h *MeetingHandler) Delete(c *gin.Context) {
 	id := c.Param("id")
 	claims := c.MustGet(ContextAdminKey).(*token.Claims)
 	if err := h.meetingUC.Delete(c.Request.Context(), claims.AdminID, id); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		respondInternalError(c, err)
 		return
 	}
 
@@ -119,7 +119,7 @@ func (h *MeetingHandler) ListAttendees(c *gin.Context) {
 	id := c.Param("id")
 	attendees, err := h.meetingUC.ListAttendees(c.Request.Context(), id)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		respondInternalError(c, err)
 		return
 	}
 	c.JSON(http.StatusOK, attendees)

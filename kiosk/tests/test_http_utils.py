@@ -17,7 +17,22 @@ def test_server_request_helpers_support_config_objects():
         "Content-Type": "application/json",
     }
     assert server_headers(config, json_content=False) == {"X-API-Key": "secret"}
-    assert ssl_verify(config) is False
+    assert ssl_verify(config) is True
+
+
+def test_kiosk_config_ssl_verify_defaults_to_true(tmp_path):
+    from config import KioskConfig
+
+    cfg_default = KioskConfig(ca_cert="", verify_ssl=True)
+    assert cfg_default.ssl_verify is True
+
+    ca_file = tmp_path / "ca.pem"
+    ca_file.write_text("dummy-cert", encoding="utf-8")
+    cfg_ca = KioskConfig(ca_cert=str(ca_file), verify_ssl=True)
+    assert cfg_ca.ssl_verify == str(ca_file)
+
+    cfg_disabled = KioskConfig(ca_cert=str(ca_file), verify_ssl=False)
+    assert cfg_disabled.ssl_verify is False
 
 
 def test_server_request_helpers_use_config_methods_when_available():

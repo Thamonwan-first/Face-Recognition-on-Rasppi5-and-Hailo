@@ -39,7 +39,7 @@ func (h *SyncHandler) SyncEvents(c *gin.Context) {
 
 	syncedIDs, err := h.syncUC.ProcessAttendanceEvents(c.Request.Context(), device.ID, req.Events)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		respondInternalError(c, err)
 		return
 	}
 	syncedCount := len(syncedIDs)
@@ -77,7 +77,7 @@ func (h *SyncHandler) SyncUnrecognized(c *gin.Context) {
 
 	syncedIDs, err := h.syncUC.ProcessUnrecognizedScans(c.Request.Context(), device.ID, req.Scans)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		respondInternalError(c, err)
 		return
 	}
 	count := len(syncedIDs)
@@ -115,12 +115,12 @@ func (h *SyncHandler) Heartbeat(c *gin.Context) {
 	}
 
 	if err := h.syncUC.Heartbeat(c.Request.Context(), device.ID, &dto); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		respondInternalError(c, err)
 		return
 	}
 	recognitionSettings, err := h.syncUC.GetRecognitionSettings(c.Request.Context())
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		respondInternalError(c, err)
 		return
 	}
 
@@ -163,7 +163,7 @@ func (h *SyncHandler) SyncUsers(c *gin.Context) {
 
 	resp, err := h.syncUC.GetUsersSince(c.Request.Context(), sinceVersion)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		respondInternalError(c, err)
 		return
 	}
 
@@ -180,7 +180,7 @@ func (h *SyncHandler) KioskEnrollment(c *gin.Context) {
 	}
 
 	if err := h.syncUC.SaveKioskEnrollment(c.Request.Context(), device.ID, &dto); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		respondInternalError(c, err)
 		return
 	}
 

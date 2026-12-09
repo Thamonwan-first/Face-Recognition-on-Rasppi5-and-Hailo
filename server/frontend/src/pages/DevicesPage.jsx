@@ -132,10 +132,13 @@ export default function DevicesPage() {
     }
   };
 
+  const kioskEnvSnippet = newKeyData
+    ? `DEVICE_ID=${newKeyData.deviceId}\nSERVER_URL=${window.location.origin}\nAPI_KEY=${newKeyData.apiKey}`
+    : '';
+
   const copyEnvSnippet = () => {
-    if (newKeyData) {
-      const snippet = `DEVICE_ID=${newKeyData.deviceId}\nSERVER_URL=${window.location.protocol}//${window.location.hostname}:8443\nAPI_KEY=${newKeyData.apiKey}`;
-      navigator.clipboard.writeText(snippet);
+    if (kioskEnvSnippet) {
+      navigator.clipboard.writeText(kioskEnvSnippet);
       setCopiedEnv(true);
       setTimeout(() => setCopiedEnv(false), 2500);
     }
@@ -512,7 +515,7 @@ export default function DevicesPage() {
                   fontSize: '0.82rem',
                 }}
               >
-                {`DEVICE_ID=${newKeyData.deviceId}\nSERVER_URL=${window.location.protocol}//${window.location.hostname}:8443\nAPI_KEY=${newKeyData.apiKey}`}
+                {kioskEnvSnippet}
               </pre>
             </div>
 

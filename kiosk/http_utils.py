@@ -17,4 +17,4 @@ def server_headers(config, *, json_content: bool = True) -> dict:
 
 
 def ssl_verify(config):
-    return getattr(config, "ssl_verify", False)
+    return getattr(config, "ssl_verify", True)

@@ -176,6 +176,21 @@ func (uc *AuthUseCase) SessionRepository() repository.AuthSessionRepository {
 	return uc.sessionRepo
 }
 
+// ValidateRefreshSession checks whether a refresh token belongs to an active, non-expired session without rotating it.
+func (uc *AuthUseCase) ValidateRefreshSession(ctx context.Context, refreshToken string) (bool, error) {
+	if uc.sessionRepo == nil || refreshToken == "" {
+		return false, nil
+	}
+	_, err := uc.sessionRepo.FindActiveByRefreshTokenHash(ctx, hashRefreshToken(refreshToken), time.Now().UTC(), SessionIdleTTL)
+	if err != nil {
+		if errors.Is(err, entity.ErrNotFound) || errors.Is(err, entity.ErrUnauthorized) {
+			return false, nil
+		}
+		return false, err
+	}
+	return true, nil
+}
+
 func newRefreshToken() (string, error) {
 	value := make([]byte, 32)
 	if _, err := rand.Read(value); err != nil {

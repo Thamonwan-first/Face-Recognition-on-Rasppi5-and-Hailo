@@ -115,15 +115,14 @@ func (uc *EnrollmentUseCase) CreateJobFromImages(ctx context.Context, userID str
 
 	// Immediately cache primary image as user's profile avatar
 	if len(imagesData) > 0 && len(imagesData[0]) > 0 {
-		avatarDir := "data/uploads/avatars"
-		_ = os.MkdirAll(avatarDir, 0755)
-		avatarFilePath := filepath.Join(avatarDir, fmt.Sprintf("%s.jpg", userID))
-		_ = os.WriteFile(avatarFilePath, imagesData[0], 0644)
-
 		if u, err := uc.userRepo.GetByID(ctx, userID); err == nil && u != nil {
-			u.PhotoURL = fmt.Sprintf("/api/uploads/avatars/%s.jpg", userID)
-			u.UpdatedAt = now
-			_ = uc.userRepo.Update(ctx, u)
+			if photoURL, saveErr := saveAvatarFile(userID, u.EmployeeID, imagesData[0]); saveErr == nil && photoURL != "" {
+				u.PhotoURL = photoURL
+				u.UpdatedAt = now
+				_ = uc.userRepo.Update(ctx, u)
+			}
+		} else {
+			_, _ = saveAvatarFile(userID, "", imagesData[0])
 		}
 	}
 
@@ -213,7 +212,7 @@ func (uc *EnrollmentUseCase) SubmitJobResult(ctx context.Context, jobID, deviceI
 		latestV, _ := uc.userRepo.GetLatestVersion(ctx)
 		user.Version = latestV + 1
 		if user.PhotoURL == "" {
-			user.PhotoURL = fmt.Sprintf("/api/uploads/avatars/%s.jpg", job.UserID)
+			user.PhotoURL = avatarURLPrefix + fmt.Sprintf("%s.jpg", avatarBaseName(job.UserID, user.EmployeeID))
 		}
 		user.UpdatedAt = time.Now().UTC()
 		_ = uc.userRepo.Update(ctx, user)

@@ -174,7 +174,7 @@ func (h *AuthHandler) Me(c *gin.Context) {
 func (h *AuthHandler) ListAdmins(c *gin.Context) {
 	admins, err := h.authUC.ListAdmins(c.Request.Context())
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		respondInternalError(c, err)
 		return
 	}
 	c.JSON(http.StatusOK, admins)
@@ -259,7 +259,7 @@ func NewDeviceHandler(deviceUC *usecase.DeviceUseCase, b ...*broker.EventBroker)
 func (h *DeviceHandler) List(c *gin.Context) {
 	devices, err := h.deviceUC.List(c.Request.Context())
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		respondInternalError(c, err)
 		return
 	}
 	c.JSON(http.StatusOK, devices)
@@ -275,7 +275,7 @@ func (h *DeviceHandler) Register(c *gin.Context) {
 	claims := c.MustGet(ContextAdminKey).(*token.Claims)
 	resp, err := h.deviceUC.Register(c.Request.Context(), claims.AdminID, &dto)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		respondInternalError(c, err)
 		return
 	}
 
@@ -299,7 +299,7 @@ func (h *DeviceHandler) Update(c *gin.Context) {
 	claims := c.MustGet(ContextAdminKey).(*token.Claims)
 	dev, err := h.deviceUC.Update(c.Request.Context(), claims.AdminID, id, &dto)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		respondInternalError(c, err)
 		return
 	}
 	if h.broker != nil && dev != nil {
@@ -315,7 +315,7 @@ func (h *DeviceHandler) Delete(c *gin.Context) {
 	id := c.Param("id")
 	claims := c.MustGet(ContextAdminKey).(*token.Claims)
 	if err := h.deviceUC.Delete(c.Request.Context(), claims.AdminID, id); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		respondInternalError(c, err)
 		return
 	}
 
@@ -340,7 +340,7 @@ func (h *DeviceHandler) UpdateMode(c *gin.Context) {
 	}
 	claims := c.MustGet(ContextAdminKey).(*token.Claims)
 	if err := h.deviceUC.UpdateMode(c.Request.Context(), claims.AdminID, id, req.Mode); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		respondInternalError(c, err)
 		return
 	}
 	if h.broker != nil {

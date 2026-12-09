@@ -8,15 +8,9 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-// RateLimitMiddleware applies in-memory token bucket rate limiting per client IP
+// RateLimitMiddleware applies in-memory token bucket rate limiting per client IP.
 func RateLimitMiddleware(limiter *ratelimit.TokenBucketLimiter) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		// Device sync endpoints with valid API key bypass general dashboard rate limit
-		if c.GetHeader("X-API-Key") != "" {
-			c.Next()
-			return
-		}
-
 		// Static upload files (avatars & snapshots) bypass rate limit so dashboard pages with many images load cleanly
 		path := c.Request.URL.Path
 		if strings.HasPrefix(path, "/api/uploads/") || strings.HasPrefix(path, "/uploads/") {

@@ -1,6 +1,7 @@
 package http
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"mime/multipart"
@@ -41,13 +42,25 @@ func NewEnrollmentHandler(enrollmentUC *usecase.EnrollmentUseCase, extras ...any
 func (h *EnrollmentHandler) Pending(c *gin.Context) {
 	jobs, err := h.enrollmentUC.GetPendingJobs(c.Request.Context())
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		respondInternalError(c, err)
 		return
 	}
 	c.JSON(http.StatusOK, jobs)
 }
 
 func (h *EnrollmentHandler) Create(c *gin.Context) {
+	const maxEnrollmentUploadBytes = 25 << 20 // 25 MiB
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxEnrollmentUploadBytes)
+
+	form, formErr := c.MultipartForm()
+	if formErr != nil {
+		var maxBytesErr *http.MaxBytesError
+		if errors.As(formErr, &maxBytesErr) {
+			c.JSON(http.StatusRequestEntityTooLarge, gin.H{"error": "uploaded images exceed maximum allowed size"})
+			return
+		}
+	}
+
 	userID := c.PostForm("user_id")
 	if userID == "" {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "user_id is required"})
@@ -55,7 +68,6 @@ func (h *EnrollmentHandler) Create(c *gin.Context) {
 	}
 
 	var files []*multipart.FileHeader
-	form, formErr := c.MultipartForm()
 	if formErr == nil && form != nil {
 		if fList, ok := form.File["images"]; ok && len(fList) > 0 {
 			files = fList
@@ -98,7 +110,7 @@ func (h *EnrollmentHandler) Create(c *gin.Context) {
 
 	job, err := h.enrollmentUC.CreateJobFromImages(c.Request.Context(), userID, imagesData, filenames)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		respondInternalError(c, err)
 		return
 	}
 
@@ -146,7 +158,7 @@ func (h *EnrollmentHandler) Claim(c *gin.Context) {
 
 	resp, err := h.enrollmentUC.ClaimPendingJob(c.Request.Context(), device.ID)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		respondInternalError(c, err)
 		return
 	}
 
@@ -170,7 +182,7 @@ func (h *EnrollmentHandler) Result(c *gin.Context) {
 	}
 
 	if err := h.enrollmentUC.SubmitJobResult(c.Request.Context(), req.JobID, device.ID, req.EmbeddingB64, req.QualityScore, req.ImagesCount); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		respondInternalError(c, err)
 		return
 	}
 
@@ -198,7 +210,7 @@ func (h *AuditHandler) List(c *gin.Context) {
 	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "100"))
 	logs, err := h.auditUC.List(c.Request.Context(), limit)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		respondInternalError(c, err)
 		return
 	}
 	c.JSON(http.StatusOK, logs)

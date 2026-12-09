@@ -142,6 +142,10 @@ export default function UsersPage() {
 
   const handleUserSubmit = async (e) => {
     e.preventDefault();
+    if (!formData.employee_id.trim()) {
+      alert('กรุณากรอกรหัสพนักงาน');
+      return;
+    }
     if (!formData.first_name.trim()) {
       alert('กรุณากรอกชื่อพนักงาน');
       return;
@@ -152,7 +156,7 @@ export default function UsersPage() {
     const today = new Date().toISOString().slice(0, 10);
     const autoStatus = (formData.end_date && today > formData.end_date) ? 'inactive' : 'active';
     const payload = {
-      employee_id: formData.employee_id.trim() || null,
+      employee_id: formData.employee_id.trim(),
       title: formData.title,
       first_name: formData.first_name.trim(),
       last_name: formData.last_name.trim(),

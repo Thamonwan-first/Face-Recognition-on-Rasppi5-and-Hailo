@@ -206,27 +206,44 @@ export default function MeetingsPage() {
       return;
     }
 
+    const escapeHtml = (value) =>
+      String(value ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+
+    const safeSnapshotSrc = (raw) => {
+      if (typeof raw !== 'string') return '';
+      return raw.startsWith('/') || raw.startsWith('https://') || raw.startsWith('http://') ? escapeHtml(raw) : '';
+    };
+
     const rowsHtml = attendees
       .map(
-        (a, idx) => `
+        (a, idx) => {
+          const snapshotSrc = safeSnapshotSrc(a.snapshot_url);
+          const minutesLate = Number.isFinite(Number(a.minutes_late)) ? Number(a.minutes_late) : 0;
+          return `
         <tr>
           <td style="text-align: center; vertical-align: middle;">${idx + 1}</td>
           <td style="text-align: center; vertical-align: middle; padding: 4px;">
             ${
-              a.snapshot_url
-                ? `<img src="${a.snapshot_url}" alt="รูปสแกน" style="width: 44px; height: 44px; border-radius: 4px; object-fit: cover; border: 1px solid #cbd5e1; display: block; margin: 0 auto;" />`
+              snapshotSrc
+                ? `<img src="${snapshotSrc}" alt="รูปสแกน" style="width: 44px; height: 44px; border-radius: 4px; object-fit: cover; border: 1px solid #cbd5e1; display: block; margin: 0 auto;" />`
                 : `<span style="font-size: 11px; color: #94a3b8;">ไม่มีรูป</span>`
             }
           </td>
-          <td style="text-align: center; vertical-align: middle;">${a.employee_id || '-'}</td>
-          <td style="vertical-align: middle; font-weight: 500;">${a.user_name || '-'}</td>
-          <td style="vertical-align: middle;">${a.department || '-'}</td>
-          <td style="text-align: center; vertical-align: middle;">${formatThaiDateTime(a.scanned_at)}</td>
+          <td style="text-align: center; vertical-align: middle;">${escapeHtml(a.employee_id || '-')}</td>
+          <td style="vertical-align: middle; font-weight: 500;">${escapeHtml(a.user_name || '-')}</td>
+          <td style="vertical-align: middle;">${escapeHtml(a.department || '-')}</td>
+          <td style="text-align: center; vertical-align: middle;">${escapeHtml(formatThaiDateTime(a.scanned_at))}</td>
           <td style="text-align: center; vertical-align: middle; color: ${a.status === 'on_time' ? '#15803d' : '#b91c1c'}; font-weight: bold;">
-            ${a.status === 'on_time' ? 'ตรงเวลา' : `มาสาย (${a.minutes_late} นาที)`}
+            ${a.status === 'on_time' ? 'ตรงเวลา' : `มาสาย (${minutesLate} นาที)`}
           </td>
         </tr>
-      `
+      `;
+        }
       )
       .join('');
 
@@ -235,7 +252,7 @@ export default function MeetingsPage() {
       <html>
       <head>
         <meta charset="utf-8">
-        <title>รายงานผู้เข้าร่วมประชุม: ${selectedMeeting?.title || ''}</title>
+        <title>รายงานผู้เข้าร่วมประชุม: ${escapeHtml(selectedMeeting?.title || '')}</title>
         <style>
           body { font-family: 'Sarabun', -apple-system, BlinkMacSystemFont, sans-serif; padding: 2rem; color: #1e293b; }
           h1 { margin-bottom: 0.25rem; font-size: 1.5rem; text-align: center; }
@@ -253,10 +270,10 @@ export default function MeetingsPage() {
         </div>
         <h1>รายงานสรุปการเข้าร่วมประชุม</h1>
         <div class="sub">
-          <strong>หัวข้อ:</strong> ${selectedMeeting?.title || '-'} | 
-          <strong>วันที่:</strong> ${selectedMeeting?.meeting_date || '-'} | 
-          <strong>เวลา:</strong> ${selectedMeeting?.start_time || ''} - ${selectedMeeting?.end_time || ''} น.<br>
-          <strong>สถานที่:</strong> ${selectedMeeting?.location || '-'} (${selectedMeeting?.device_name || 'ไม่ระบุเครื่อง'})
+          <strong>หัวข้อ:</strong> ${escapeHtml(selectedMeeting?.title || '-')} |
+          <strong>วันที่:</strong> ${escapeHtml(selectedMeeting?.meeting_date || '-')} |
+          <strong>เวลา:</strong> ${escapeHtml(selectedMeeting?.start_time || '')} - ${escapeHtml(selectedMeeting?.end_time || '')} น.<br>
+          <strong>สถานที่:</strong> ${escapeHtml(selectedMeeting?.location || '-')} (${escapeHtml(selectedMeeting?.device_name || 'ไม่ระบุเครื่อง')})
         </div>
         <div class="summary">
           <div><strong>ผู้เข้าร่วมทั้งหมด:</strong> ${attendees.length} คน</div>

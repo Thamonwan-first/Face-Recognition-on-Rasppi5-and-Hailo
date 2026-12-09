@@ -26,7 +26,7 @@ func NewSettingsHandler(settingsUC *usecase.SettingsUseCase, b ...*broker.EventB
 func (h *SettingsHandler) Get(c *gin.Context) {
 	settings, err := h.settingsUC.Get(c.Request.Context())
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		respondInternalError(c, err)
 		return
 	}
 	c.JSON(http.StatusOK, settings)

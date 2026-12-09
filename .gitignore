@@ -53,6 +53,7 @@ logs/
 # Uploaded data
 server/backend/data/
 data/
+backups/
 
 # Coverage / test artifacts
 htmlcov/

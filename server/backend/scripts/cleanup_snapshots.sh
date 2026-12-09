@@ -6,12 +6,14 @@
 #
 # Usage:
 #   ./server/backend/scripts/cleanup_snapshots.sh            # Host / in-container path
-#   ./server/backend/scripts/cleanup_snapshots.sh --docker   # Run inside Docker Compose 'server'
+#   ./server/backend/scripts/cleanup_snapshots.sh --docker         # Run inside Docker Compose 'server'
+#   ./server/backend/scripts/cleanup_snapshots.sh --docker --prod  # Run with docker-compose.prod.yml
 #   SNAPSHOT_DIR=/custom/path RETENTION_DAYS=30 ./server/backend/scripts/cleanup_snapshots.sh
 # ─────────────────────────────────────────────────────────────────────────────
 set -eu
 
 RETENTION_DAYS="${RETENTION_DAYS:-90}"
+COMPOSE_FILE="${COMPOSE_FILE:-docker-compose.yml}"
 USE_DOCKER=0
 
 for arg in "$@"; do
@@ -19,9 +21,12 @@ for arg in "$@"; do
         --docker)
             USE_DOCKER=1
             ;;
+        --prod)
+            COMPOSE_FILE="docker-compose.prod.yml"
+            ;;
         -h|--help)
-            echo "Usage: $0 [--docker]"
-            echo "Env:   SNAPSHOT_DIR=<dir>  RETENTION_DAYS=<days> (default: 90)"
+            echo "Usage: $0 [--docker] [--prod]"
+            echo "Env:   SNAPSHOT_DIR=<dir>  RETENTION_DAYS=<days> (default: 90)  COMPOSE_FILE=<file>"
             exit 0
             ;;
         *)
@@ -53,7 +58,11 @@ if [ "${USE_DOCKER}" -eq 1 ]; then
         exit 1
     fi
     TARGET_IN_CONTAINER="${SNAPSHOT_DIR:-/app/data/uploads/snapshots}"
-    exec docker compose -f "${PROJECT_ROOT}/docker-compose.yml" exec -T \
+    case "${COMPOSE_FILE}" in
+        /*) COMPOSE_PATH="${COMPOSE_FILE}" ;;
+        *)  COMPOSE_PATH="${PROJECT_ROOT}/${COMPOSE_FILE}" ;;
+    esac
+    exec docker compose -f "${COMPOSE_PATH}" exec -T \
         -e "RETENTION_DAYS=${RETENTION_DAYS}" \
         -e "SNAPSHOT_DIR=${TARGET_IN_CONTAINER}" \
         server sh -s < "${SCRIPT_PATH}"

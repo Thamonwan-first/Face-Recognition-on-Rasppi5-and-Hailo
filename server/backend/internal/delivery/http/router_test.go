@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -386,6 +388,10 @@ func setupTestServer() *httptest.Server {
 }
 
 func setupTestServerWithSessions() (*httptest.Server, *mockAuthSessionRepo) {
+	return setupTestServerWithOptions(handlerHttp.RouterOptions{})
+}
+
+func setupTestServerWithOptions(opts handlerHttp.RouterOptions) (*httptest.Server, *mockAuthSessionRepo) {
 	adminHash, _ := hasher.HashPassword("admin1234")
 	adminRepo := &mockAdminRepo{
 		admin: &entity.Admin{
@@ -440,7 +446,7 @@ func setupTestServerWithSessions() (*httptest.Server, *mockAuthSessionRepo) {
 		Settings:   handlerHttp.NewSettingsHandler(settingsUC, brokerInst),
 	}
 
-	router := handlerHttp.SetupRouter(handlers, tokenMaker, deviceUC)
+	router := handlerHttp.SetupRouterWithOptions(handlers, tokenMaker, deviceUC, opts)
 	return httptest.NewServer(router), sessionRepo
 }
 
@@ -839,6 +845,18 @@ func TestHTTP_RateLimiter(t *testing.T) {
 		t.Fatalf("expected 429 Too Many Requests, got %d", resp3.StatusCode)
 	}
 
+	// Spoofed X-API-Key header must NOT bypass rate limiter
+	reqSpoof, _ := http.NewRequest("GET", ts.URL+"/health", nil)
+	reqSpoof.Header.Set("X-API-Key", "fake-api-key")
+	respSpoof, err := http.DefaultClient.Do(reqSpoof)
+	if err != nil {
+		t.Fatalf("spoof request failed: %v", err)
+	}
+	respSpoof.Body.Close()
+	if respSpoof.StatusCode != http.StatusTooManyRequests {
+		t.Fatalf("expected 429 Too Many Requests for spoofed X-API-Key, got %d", respSpoof.StatusCode)
+	}
+
 	// Static uploads must bypass rate limiter even after burst is exhausted
 	respUpload, err := http.Get(ts.URL + "/api/uploads/nonexistent.jpg")
 	if err != nil {
@@ -966,5 +984,117 @@ func TestHTTP_Settings(t *testing.T) {
 	defer respPut.Body.Close()
 	if respPut.StatusCode != http.StatusOK {
 		t.Fatalf("expected 200 on put settings, got %d", respPut.StatusCode)
+	}
+}
+
+func TestHTTP_UploadsRequireAuth(t *testing.T) {
+	uploadDir := t.TempDir()
+	samplePath := filepath.Join(uploadDir, "sample.txt")
+	if err := os.WriteFile(samplePath, []byte("secret-image-bytes"), 0600); err != nil {
+		t.Fatalf("write sample upload: %v", err)
+	}
+
+	ts, _ := setupTestServerWithOptions(handlerHttp.RouterOptions{
+		UploadDir: uploadDir,
+	})
+	defer ts.Close()
+
+	// 1. Unauthenticated access must be rejected on both /api/uploads and /uploads
+	for _, path := range []string{"/api/uploads/sample.txt", "/uploads/sample.txt"} {
+		resp, err := http.Get(ts.URL + path)
+		if err != nil {
+			t.Fatalf("request failed for %s: %v", path, err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusUnauthorized {
+			t.Fatalf("expected 401 for unauthenticated %s, got %d", path, resp.StatusCode)
+		}
+	}
+
+	// 2. Login to get both access token and refresh_token cookie
+	loginBody, _ := json.Marshal(map[string]string{
+		"username": "admin",
+		"password": "admin1234",
+	})
+	loginRespRaw, err := http.Post(ts.URL+"/api/auth/login", "application/json", bytes.NewBuffer(loginBody))
+	if err != nil {
+		t.Fatalf("login failed: %v", err)
+	}
+	var loginResp struct {
+		AccessToken string `json:"access_token"`
+	}
+	json.NewDecoder(loginRespRaw.Body).Decode(&loginResp)
+	cookies := loginRespRaw.Cookies()
+	loginRespRaw.Body.Close()
+
+	// 3. Bearer token access succeeds
+	reqBearer, _ := http.NewRequest("GET", ts.URL+"/api/uploads/sample.txt", nil)
+	reqBearer.Header.Set("Authorization", "Bearer "+loginResp.AccessToken)
+	respBearer, err := http.DefaultClient.Do(reqBearer)
+	if err != nil {
+		t.Fatalf("bearer upload request failed: %v", err)
+	}
+	respBearer.Body.Close()
+	if respBearer.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 with bearer token, got %d", respBearer.StatusCode)
+	}
+
+	// 4. Browser <img> cookie session access succeeds
+	reqCookie, _ := http.NewRequest("GET", ts.URL+"/api/uploads/sample.txt", nil)
+	for _, c := range cookies {
+		reqCookie.AddCookie(c)
+	}
+	respCookie, err := http.DefaultClient.Do(reqCookie)
+	if err != nil {
+		t.Fatalf("cookie upload request failed: %v", err)
+	}
+	respCookie.Body.Close()
+	if respCookie.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 with refresh_token cookie, got %d", respCookie.StatusCode)
+	}
+}
+
+func TestHTTP_ProductionCORS(t *testing.T) {
+	// 1. Empty AllowedOrigins (production same-origin default): no Allow-Origin header returned
+	tsSameOrigin, _ := setupTestServerWithOptions(handlerHttp.RouterOptions{})
+	defer tsSameOrigin.Close()
+
+	req, _ := http.NewRequest("GET", tsSameOrigin.URL+"/health", nil)
+	req.Header.Set("Origin", "https://evil.example")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("request failed: %v", err)
+	}
+	resp.Body.Close()
+	if got := resp.Header.Get("Access-Control-Allow-Origin"); got != "" {
+		t.Fatalf("expected no Access-Control-Allow-Origin when AllowedOrigins is empty, got %q", got)
+	}
+
+	// 2. Explicit AllowedOrigins: allows matching origin and omits others
+	tsExplicit, _ := setupTestServerWithOptions(handlerHttp.RouterOptions{
+		AllowedOrigins: []string{"https://dash.example"},
+	})
+	defer tsExplicit.Close()
+
+	reqAllowed, _ := http.NewRequest("GET", tsExplicit.URL+"/health", nil)
+	reqAllowed.Header.Set("Origin", "https://dash.example")
+	respAllowed, err := http.DefaultClient.Do(reqAllowed)
+	if err != nil {
+		t.Fatalf("allowed origin request failed: %v", err)
+	}
+	respAllowed.Body.Close()
+	if got := respAllowed.Header.Get("Access-Control-Allow-Origin"); got != "https://dash.example" {
+		t.Fatalf("expected Access-Control-Allow-Origin https://dash.example, got %q", got)
+	}
+
+	reqDisallowed, _ := http.NewRequest("GET", tsExplicit.URL+"/health", nil)
+	reqDisallowed.Header.Set("Origin", "https://evil.example")
+	respDisallowed, err := http.DefaultClient.Do(reqDisallowed)
+	if err != nil {
+		t.Fatalf("disallowed origin request failed: %v", err)
+	}
+	respDisallowed.Body.Close()
+	if got := respDisallowed.Header.Get("Access-Control-Allow-Origin"); got != "" {
+		t.Fatalf("expected empty Access-Control-Allow-Origin for disallowed origin, got %q", got)
 	}
 }

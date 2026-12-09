@@ -20,7 +20,7 @@ func (h *UserHandler) List(c *gin.Context) {
 	unenrolledOnly := c.Query("unenrolled_only") == "true"
 	users, err := h.userUC.List(c.Request.Context(), unenrolledOnly)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		respondInternalError(c, err)
 		return
 	}
 	c.JSON(http.StatusOK, users)
@@ -64,7 +64,7 @@ func (h *UserHandler) Update(c *gin.Context) {
 	claims := c.MustGet(ContextAdminKey).(*token.Claims)
 	user, err := h.userUC.Update(c.Request.Context(), claims.AdminID, id, &dto)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		respondInternalError(c, err)
 		return
 	}
 
@@ -75,7 +75,7 @@ func (h *UserHandler) Delete(c *gin.Context) {
 	id := c.Param("id")
 	claims := c.MustGet(ContextAdminKey).(*token.Claims)
 	if err := h.userUC.Delete(c.Request.Context(), claims.AdminID, id); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		respondInternalError(c, err)
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"status": "deleted"})

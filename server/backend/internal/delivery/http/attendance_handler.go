@@ -34,7 +34,7 @@ func (h *AttendanceHandler) ListPairs(c *gin.Context) {
 
 	pairs, err := h.attendanceUC.ListPairs(c.Request.Context(), start, end, userID, dept, deviceID, includeAbsent, limit)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		respondInternalError(c, err)
 		return
 	}
 	c.JSON(http.StatusOK, pairs)
@@ -49,7 +49,7 @@ func (h *AttendanceHandler) ListEvents(c *gin.Context) {
 
 	events, err := h.attendanceUC.ListEvents(c.Request.Context(), start, end, userID, deviceID, limit)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		respondInternalError(c, err)
 		return
 	}
 	c.JSON(http.StatusOK, events)
@@ -132,7 +132,7 @@ func (h *AttendanceHandler) ListUnrecognized(c *gin.Context) {
 	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "100"))
 	list, err := h.attendanceUC.ListUnrecognized(c.Request.Context(), limit)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		respondInternalError(c, err)
 		return
 	}
 	c.JSON(http.StatusOK, list)
@@ -187,7 +187,7 @@ func (h *AttendanceHandler) ResolveUnrecognized(c *gin.Context) {
 func (h *AttendanceHandler) DeleteUnrecognized(c *gin.Context) {
 	id := c.Param("id")
 	if err := h.attendanceUC.DeleteUnrecognized(c.Request.Context(), id); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		respondInternalError(c, err)
 		return
 	}
 	if h.broker != nil {

@@ -94,7 +94,8 @@
 .
 ├── .env.example                # ตัวอย่างคอนฟิกฝั่ง Server และ Docker Compose (PostgreSQL, JWT, Storage)
 ├── Caddyfile                   # การตั้งค่า Caddy Reverse Proxy + Static Web Serving
-├── docker-compose.yml          # คอนฟิกบริการ Server, PostgreSQL และ Caddy
+├── docker-compose.yml          # คอนฟิกบริการ Server, PostgreSQL และ Caddy (สำหรับ Dev)
+├── docker-compose.prod.yml     # คอนฟิก Production (ปิดพอร์ต 5432/8443, build Frontend ใน Docker)
 ├── document/                   ← โฟลเดอร์เอกสารและรายงานโครงงาน (.docx)
 │   ├── project_proposal.docx   # รายงานข้อเสนอโครงงานฉบับสมบูรณ์
 │   └── รายงานโครงงาน_ระบบบันทึกเวลาทำงานด้วยการรู้จำใบหน้า_5บท.docx # เล่มรายงานโครงงาน 5 บท
@@ -149,10 +150,13 @@
     │   │       │   └── postgres/ # PostgreSQL Repositories, Embedded Migrations (migrations/*.sql) & Seed
     │   │       └── util/       # SSE Event Broker และ Token Bucket Rate Limiter
     │   ├── scripts/
-    │   │   └── cleanup_snapshots.sh # สคริปต์ล้างไฟล์สแนปช็อตเก่าตามระยะเวลาที่กำหนด
+    │   │   ├── backup.sh                   # สคริปต์สำรอง DB + /app/data และลบชุดเก่าอัตโนมัติ
+    │   │   ├── cleanup_snapshots.sh        # สคริปต์ล้างไฟล์สแนปช็อตเก่าตามระยะเวลาที่กำหนด
+    │   │   └── import_photos_by_employee_id.py # สคริปต์นำเข้าโฟลเดอร์รูป <รหัสพนักงาน>.jpg
     │   ├── Dockerfile          # Multi-stage Docker build สำหรับ Go Binary
     │   └── go.mod / go.sum     # รายการโมดูล Go
     ├── frontend/               # หน้าเว็บแดชบอร์ดจัดการระบบ (React 18 + Vite)
+    │   ├── Dockerfile          # Multi-stage Docker build (Vite + Caddy) สำหรับ Production
     │   ├── src/
     │   │   ├── api.js          # HTTP Client พร้อมส่ง JWT Token
     │   │   ├── App.jsx         # จัดการ Layout และระบบนำทาง (Routes)
@@ -233,32 +237,120 @@ python main.py
 
 ### ค. การรันเซิร์ฟเวอร์กลางและแดชบอร์ด (Central Server & Dashboard)
 
-#### วิธีติดตั้งและรันด้วย Docker Compose
-
-ติดตั้ง Docker Engine และ Docker Compose Plugin ก่อน จากนั้นเปิดเทอร์มินัลที่โฟลเดอร์หลักของโปรเจกต์ แล้วเตรียมไฟล์ตั้งค่า:
+#### 1. เตรียมเครื่องและสิทธิ์ Docker (ทำครั้งแรก)
+ติดตั้ง Docker Engine และ Docker Compose Plugin จากนั้นให้สิทธิ์ผู้ใช้ปัจจุบันใช้งาน Docker โดยไม่ต้องใช้ `sudo`:
 ```bash
-cp .env.example .env
-openssl rand -hex 32
+sudo usermod -aG docker $USER
+newgrp docker
+```
+ตรวจสอบว่าไม่มีบริการอื่นแย่งพอร์ตที่ใช้ (`80`, `443` และเพิ่มเติม `5432`, `8443` สำหรับโหมด Dev) เช่น หากเครื่องมี PostgreSQL ติดตั้งไว้อยู่ให้หยุดก่อน:
+```bash
+sudo systemctl stop postgresql
 ```
 
-ไฟล์ตัวอย่างตั้ง `ENV=production` และเว้นค่า secret ไว้เพื่อไม่ให้เผลอใช้ค่าตัวอย่างเป็น credential จริง รันคำสั่ง `openssl` สองครั้ง แล้วนำค่าสุ่มที่ได้ไปใส่ใน `.env` โดยใช้ **คนละค่า** สำหรับ `DB_PASSWORD` และ `JWT_SECRET` จากนั้นกำหนด `ADMIN_DEFAULT_PASSWORD` เป็นรหัสผ่านเริ่มต้นที่คาดเดายากก่อนเริ่มระบบ:
+#### 2. ตั้งค่าไฟล์คอนฟิก `.env`
+สร้าง `.env` จากไฟล์ตัวอย่างที่โฟลเดอร์หลักของโปรเจกต์:
+```bash
+cp .env.example .env
+openssl rand -hex 32   # รัน 2 ครั้งเพื่อสร้างค่าสุ่มคนละค่าสำหรับ DB_PASSWORD และ JWT_SECRET
+```
+ค่าที่ต้องกำหนดใน `.env`:
+- `ENV=production`
+- `DB_PASSWORD` และ `JWT_SECRET`: ใช้ค่าสุ่มจาก `openssl rand -hex 32` **คนละค่า**
+- `ADMIN_DEFAULT_PASSWORD`: รหัสผ่านเริ่มต้นที่คาดเดายากสำหรับบัญชี `admin`
+- *(ตัวเลือกเพิ่มเติมสำหรับ Production)*:
+  - `CORS_ALLOWED_ORIGINS`: เว้นว่างไว้เพื่อให้ใช้เฉพาะ same-origin ผ่าน Caddy (หรือระบุโดเมนคั่นด้วย `,`)
+  - `TRUSTED_PROXIES`: ค่าเริ่มต้นรับเฉพาะ loopback/Docker bridge (`127.0.0.1/32,::1/128,172.16.0.0/12`) หรือกำหนดเป็น `none` เพื่อปิดการเชื่อ proxy header
+  - `DB_SSLMODE`: ค่าเริ่มต้น `disable` (ใช้ภายใน Docker network); เปลี่ยนเป็น `require` หรือ `verify-full` หากฐานข้อมูลอยู่คนละเครื่อง
+
+> **หมายเหตุ (กรณีรัน Go Backend นอก Docker):** หากสั่ง `go run main.go` ใน `server/backend` โดยตรง ต้องโหลด `.env` เข้า shell ก่อนเพราะโปรแกรมไม่ได้อ่านไฟล์ `.env` เอง (`set -a && source ../../.env && set +a`) และต้องตั้ง `DB_HOST`, `DB_USER`, `DB_PASSWORD`, `DB_NAME`, `JWT_SECRET`, `ADMIN_DEFAULT_PASSWORD` (หรือ `DATABASE_URL`) ให้ครบ
+
+#### 3. ตั้งค่า Domain และ HTTPS ใน [Caddyfile](Caddyfile)
+- **กรณีมีโดเมนจริง (แนะนำสำหรับ Production):** แก้ [Caddyfile](Caddyfile) เป็นโดเมนของคุณเพื่อให้ Caddy ออกใบรับรอง Let's Encrypt HTTPS และ redirect HTTP → HTTPS ให้อัตโนมัติ (ต้องเปิดพอร์ต `80` และ `443` เข้าเครื่อง):
+```caddyfile
+attendance.example.com {
+    handle /api/*    { reverse_proxy server:8443 }
+    handle /auth/*   { reverse_proxy server:8443 }
+    handle /sync/*   { reverse_proxy server:8443 }
+    handle /health   { reverse_proxy server:8443 }
+    handle {
+        root * /srv/dashboard
+        try_files {path} /index.html
+        file_server
+    }
+}
+```
+- **กรณีใช้เฉพาะใน LAN / IP ภายในองค์กร:** ใช้ค่าเริ่มต้นใน [Caddyfile](Caddyfile) (`http://:80` และ `https://attendance.local` ด้วย `tls internal`) และนำ Root CA ของ Caddy (ดึงได้จาก container `caddy` ที่ `/data/caddy/pki/authorities/local/root.crt`) ไปติดตั้งบนเครื่องแอดมินและตู้ Kiosk
+
+#### 4. สั่ง Build และเปิดระบบด้วย Docker Compose
+- **โหมด Production (แนะนำสำหรับใช้งานจริง)** — ปิดพอร์ต `5432` และ `8443` ให้ผ่าน Caddy (`80`/`443`) ทางเดียว, build Frontend ใน Docker อัตโนมัติ และจำกัดขนาด log:
+```bash
+docker compose -f docker-compose.prod.yml up -d --build
+```
+- **โหมด Dev / ทดสอบภายใน** — เปิดพอร์ต `8443` กับ `5432` และเชื่อม `./server/backend/data` เข้า `/app/data`:
 ```bash
 docker compose up -d --build
 ```
 
-Docker Compose โหลด `.env` จากโฟลเดอร์หลักให้อัตโนมัติ และใช้ค่าร่วมกันระหว่าง PostgreSQL กับ Go Backend ไม่ต้องรัน `set -a` หรือสั่งรัน Backend แยกเอง ระบบจะแจ้งข้อผิดพลาดหากไม่ได้กำหนด `DB_PASSWORD`
-
-เมื่อ Backend เริ่มทำงาน ระบบจะตรวจและใช้ PostgreSQL migrations ที่ยังไม่เคยรัน โดย migration เริ่มต้นสร้างตาราง/คอลัมน์ที่ขาดและบันทึกเวอร์ชันไว้ใน `schema_migrations` ไม่ลบตารางหรือข้อมูลเดิม
-
-ตรวจสอบสถานะและดู log:
+ตรวจสอบสถานะและดู log (ใช้ `-f docker-compose.prod.yml` เพิ่มเมื่อรันโหมด Production):
 ```bash
-docker compose ps
-docker compose logs -f server
+docker compose -f docker-compose.prod.yml ps
+docker compose -f docker-compose.prod.yml logs -f server
+```
+เมื่อ Backend เริ่มทำงาน ระบบจะรัน PostgreSQL migrations ที่ยังไม่เคยใช้และบันทึกเวอร์ชันไว้ใน `schema_migrations` อัตโนมัติ เมื่อต้องการหยุดบริการ:
+```bash
+docker compose -f docker-compose.prod.yml down
 ```
 
-เมื่อเริ่มระบบแล้ว เปิดแดชบอร์ดที่ `http://localhost` บนเครื่องเซิร์ฟเวอร์ หรือ `http://<IP-ของเครื่องเซิร์ฟเวอร์>` จากเครื่องอื่นในเครือข่าย หากต้องการหยุดบริการ:
+#### 5. เชื่อมต่อตู้ Kiosk (Raspberry Pi 5) เข้า Server
+1. เปิด Dashboard ที่ `https://<โดเมนของคุณ>` (หรือ `http://localhost` ใน Dev) และล็อกอินด้วย `admin` + `ADMIN_DEFAULT_PASSWORD`
+2. ไปที่หน้า **รายการอุปกรณ์** → เพิ่มตู้ Kiosk เพื่อรับ `API_KEY` (สามารถคัดลอกค่า `kiosk/.env` จากหน้าเว็บได้ทันที)
+3. ที่เครื่อง Kiosk แก้ไข `kiosk/.env`:
+   - `SERVER_URL`: ชี้ผ่าน Caddy (เช่น `https://attendance.example.com` หรือ `http://<SERVER_IP>` ไม่ต้องใส่ `:8443`)
+   - `DEVICE_ID`: ตั้งไม่ซ้ำกันในแต่ละตู้ และใส่ `API_KEY`
+   - `CA_CERT`: ระบุ path ของไฟล์ CA cert หากใช้ HTTPS ภายในองค์กร (โค้ด Kiosk เปิดตรวจ SSL `SSL_VERIFY=true` เป็นค่าเริ่มต้น; ใช้ `SSL_VERIFY=false` เฉพาะตอนทดสอบ self-signed)
+4. **สำคัญ (ถ้าย้าย Kiosk จากเครื่องทดสอบเดิมมาต่อ Server ใหม่ที่เริ่มข้อมูลใหม่):** ให้ลบแคชเดิมบน Pi 5 ก่อนเปิดโปรแกรม เพื่อป้องกันไม่ให้ `face_embedding` ชุดเก่าปะปนกับฐานข้อมูลใหม่:
 ```bash
-docker compose down
+rm -f kiosk/data/kiosk.db* kiosk/data/avatars/*
+```
+
+#### 6. นำเข้าข้อมูลและรูปพนักงาน
+- **กรณีที่ 1: เริ่ม Server ใหม่ด้วยโฟลเดอร์รูป `<รหัสพนักงาน>.jpg`** (รองรับ `1001.jpg`, `1002_1.jpg`, หรือโฟลเดอร์ย่อย `1003/front.jpg`; รูปโปรไฟล์บน Server จะถูกบันทึกเป็น `data/uploads/avatars/<รหัสพนักงาน>.jpg` และต้องเปิด Kiosk ออนไลน์อย่างน้อย 1 เครื่องเพื่อสกัด `face_embedding`):
+```bash
+# 1) ทดสอบดูรายชื่อไฟล์ก่อนส่งขึ้น Server
+./server/backend/scripts/import_photos_by_employee_id.py --dir /path/to/employee --server https://attendance.example.com --dry-run
+
+# 2) นำเข้าจริง (จากนั้นค่อยเข้าไปแก้ไขชื่อ-นามสกุลและแผนกใน Dashboard)
+./server/backend/scripts/import_photos_by_employee_id.py --dir /path/to/employee --server https://attendance.example.com --username admin
+```
+- **กรณีที่ 2: ย้ายข้อมูลทั้งหมดมาจาก Server เดิม** (`backup.sql` + โฟลเดอร์ `server/backend/data/`) — ต้องเปิด `postgres` แล้ว restore **ก่อน** เปิด `server` เพื่อไม่ให้ชนกับข้อมูลตั้งต้น:
+```bash
+docker compose -f docker-compose.prod.yml up -d --wait postgres
+cat backup.sql | docker compose -f docker-compose.prod.yml exec -T postgres psql -v ON_ERROR_STOP=1 -U attendance_app -d attendance
+docker compose -f docker-compose.prod.yml up -d --build
+docker compose -f docker-compose.prod.yml cp ./server/backend/data/. server:/app/data/
+```
+
+#### 7. การสำรองข้อมูล ล้างไฟล์เก่า และกู้คืน (Backup, Cleanup & Restore)
+ทดสอบสคริปต์สำรองข้อมูลด้วยตนเอง:
+```bash
+./server/backend/scripts/backup.sh --prod
+```
+ตั้ง `crontab -e` บนเครื่อง Server ให้ทำงานอัตโนมัติ (เปลี่ยน `/path/to/repo` เป็น path จริง):
+```cron
+# สำรอง DB (pg-data) และ /app/data (server-data) ทุกวัน เวลา 02:00 น. (เก็บย้อนหลัง 14 วัน)
+0 2 * * * /path/to/repo/server/backend/scripts/backup.sh --prod >> /var/log/attendance-backup.log 2>&1
+
+# ลบรูปสแนปช็อตเกิน 90 วัน ทุกวันอาทิตย์ เวลา 03:00 น.
+0 3 * * 0 /path/to/repo/server/backend/scripts/cleanup_snapshots.sh --docker --prod >> /var/log/attendance-cleanup.log 2>&1
+```
+คำสั่งกู้คืนข้อมูลจากโฟลเดอร์ `backups/<TIMESTAMP>/` กรณีฉุกเฉิน:
+```bash
+# กู้คืนฐานข้อมูล PostgreSQL
+gunzip -c backups/<TIMESTAMP>/postgres.sql.gz | docker compose -f docker-compose.prod.yml exec -T postgres psql -v ON_ERROR_STOP=1 -U attendance_app -d attendance
+
+# กู้คืนรูปภาพและไฟล์อัปโหลด (/app/data)
+docker compose -f docker-compose.prod.yml exec -T server tar -xzf - -C /app < backups/<TIMESTAMP>/server-data.tar.gz
 ```
 
 ---

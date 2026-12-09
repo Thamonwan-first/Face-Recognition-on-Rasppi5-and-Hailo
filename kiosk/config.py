@@ -53,6 +53,17 @@ def load_raw_config() -> dict:
 _RAW = load_raw_config()
 
 
+def _parse_bool_setting(env_key: str, raw_val, default: bool) -> bool:
+    env_val = os.getenv(env_key)
+    if env_val is not None and env_val.strip() != "":
+        return env_val.strip().lower() not in {"0", "false", "no", "off"}
+    if isinstance(raw_val, bool):
+        return raw_val
+    if isinstance(raw_val, str) and raw_val.strip() != "":
+        return raw_val.strip().lower() not in {"0", "false", "no", "off"}
+    return default
+
+
 @dataclass
 class KioskConfig:
     device_id: str = os.getenv("DEVICE_ID") or _RAW.get("device", {}).get("id", "kiosk-01")
@@ -65,13 +76,16 @@ class KioskConfig:
     server_url: str = os.getenv("SERVER_URL") or _RAW.get("server", {}).get("url", "https://localhost:8443")
     api_key: str = os.getenv("API_KEY") or _RAW.get("server", {}).get("api_key", "")
     ca_cert: str = os.getenv("CA_CERT") or _RAW.get("server", {}).get("ca_cert", "")
+    verify_ssl: bool = _parse_bool_setting("SSL_VERIFY", _RAW.get("server", {}).get("ssl_verify"), True)
 
     @property
     def ssl_verify(self):
-        """Return CA bundle path if configured and exists, otherwise False."""
+        """Return False only when explicitly disabled, CA bundle path if configured, otherwise True."""
+        if not self.verify_ssl:
+            return False
         if self.ca_cert and Path(self.ca_cert).exists():
             return self.ca_cert
-        return False
+        return True
 
     def get_headers(self, json_content: bool = True) -> dict:
         """Centralized HTTP headers for Kiosk-to-Server requests."""

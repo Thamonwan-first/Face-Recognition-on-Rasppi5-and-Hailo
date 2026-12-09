@@ -562,6 +562,10 @@ type CreateUserFromScanDTO struct {
 
 // CreateUserAndResolveUnrecognized registers a brand new employee using the captured face snapshot and registers their attendance
 func (uc *AttendanceUseCase) CreateUserAndResolveUnrecognized(ctx context.Context, adminID, id string, dto *CreateUserFromScanDTO) (*entity.User, error) {
+	dto.EmployeeID = strings.TrimSpace(dto.EmployeeID)
+	if dto.EmployeeID == "" {
+		return nil, fmt.Errorf("%w: employee_id is required", entity.ErrInvalidInput)
+	}
 	if uc.userRepo == nil {
 		return nil, errors.New("user repository unavailable")
 	}
@@ -604,11 +608,9 @@ func (uc *AttendanceUseCase) CreateUserAndResolveUnrecognized(ctx context.Contex
 
 	// 3. Save primary avatar image
 	if len(imgBytes) > 0 {
-		avatarDir := "data/uploads/avatars"
-		_ = os.MkdirAll(avatarDir, 0755)
-		avatarFile := filepath.Join(avatarDir, fmt.Sprintf("%s.jpg", newUserID))
-		_ = os.WriteFile(avatarFile, imgBytes, 0644)
-		user.PhotoURL = fmt.Sprintf("/api/uploads/avatars/%s.jpg", newUserID)
+		if photoURL, saveErr := saveAvatarFile(newUserID, user.EmployeeID, imgBytes); saveErr == nil && photoURL != "" {
+			user.PhotoURL = photoURL
+		}
 	}
 
 	if err := uc.userRepo.Create(ctx, user); err != nil {

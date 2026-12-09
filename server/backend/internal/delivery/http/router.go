@@ -1,11 +1,14 @@
 package http
 
 import (
+	"log"
 	"net/http"
 	"time"
 
+	"attendance-backend/internal/config"
 	"attendance-backend/internal/infrastructure/auth/token"
 	"attendance-backend/internal/infrastructure/util/ratelimit"
+	"attendance-backend/internal/repository"
 	"attendance-backend/internal/usecase"
 	"github.com/gin-contrib/cors"
 	"github.com/gin-gonic/gin"
@@ -24,31 +27,76 @@ type Handlers struct {
 	Settings   *SettingsHandler
 }
 
-func SetupRouter(handlers *Handlers, tokenMaker *token.TokenMaker, deviceUC *usecase.DeviceUseCase, limiters ...*ratelimit.TokenBucketLimiter) *gin.Engine {
-	r := gin.Default()
+// RouterOptions configures middleware, CORS, trusted proxies, and upload serving for the HTTP router.
+type RouterOptions struct {
+	Limiter        *ratelimit.TokenBucketLimiter
+	AllowedOrigins []string
+	TrustedProxies []string
+	UploadDir      string
+}
 
-	// Rate Limiting Middleware (In-memory token bucket)
-	if len(limiters) > 0 && limiters[0] != nil {
-		r.Use(RateLimitMiddleware(limiters[0]))
+func SetupRouter(handlers *Handlers, tokenMaker *token.TokenMaker, deviceUC *usecase.DeviceUseCase, limiters ...*ratelimit.TokenBucketLimiter) *gin.Engine {
+	var limiter *ratelimit.TokenBucketLimiter
+	if len(limiters) > 0 {
+		limiter = limiters[0]
+	}
+	return SetupRouterWithOptions(handlers, tokenMaker, deviceUC, RouterOptions{
+		Limiter:        limiter,
+		TrustedProxies: config.DefaultTrustedProxies,
+	})
+}
+
+func SetupRouterWithOptions(handlers *Handlers, tokenMaker *token.TokenMaker, deviceUC *usecase.DeviceUseCase, opts RouterOptions) *gin.Engine {
+	r := gin.Default()
+	r.MaxMultipartMemory = 16 << 20 // 16 MiB multipart buffer limit
+
+	if err := r.SetTrustedProxies(opts.TrustedProxies); err != nil {
+		log.Printf("⚠️ Invalid trusted proxies configuration (%v): disabling trusted proxies", err)
+		_ = r.SetTrustedProxies(nil)
 	}
 
-	// CORS Setup
-	r.Use(cors.New(cors.Config{
-		AllowOrigins:  []string{"*"},
-		AllowMethods:  []string{"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"},
-		AllowHeaders:  []string{"Origin", "Content-Length", "Content-Type", "Authorization", "X-API-Key"},
-		ExposeHeaders: []string{"Content-Length"},
-		MaxAge:        12 * time.Hour,
-	}))
+	// Rate Limiting Middleware (In-memory token bucket)
+	if opts.Limiter != nil {
+		r.Use(RateLimitMiddleware(opts.Limiter))
+	}
+
+	// CORS Setup (omitted when AllowedOrigins is empty to enforce same-origin in production)
+	if len(opts.AllowedOrigins) > 0 {
+		r.Use(cors.New(cors.Config{
+			AllowOrigins:  opts.AllowedOrigins,
+			AllowMethods:  []string{"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"},
+			AllowHeaders:  []string{"Origin", "Content-Length", "Content-Type", "Authorization", "X-API-Key"},
+			ExposeHeaders: []string{"Content-Length"},
+			MaxAge:        12 * time.Hour,
+		}))
+	}
 
 	// Health check
 	r.GET("/health", func(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"status": "ok", "service": "attendance-backend-go", "architecture": "clean-architecture"})
 	})
 
-	// Static file serving for uploads (avatars & snapshots)
-	r.Static("/api/uploads", "data/uploads")
-	r.Static("/uploads", "data/uploads")
+	var authUC *usecase.AuthUseCase
+	var sessionRepo repository.AuthSessionRepository
+	if handlers.Auth != nil && handlers.Auth.authUC != nil {
+		authUC = handlers.Auth.authUC
+		sessionRepo = authUC.SessionRepository()
+	}
+
+	uploadDir := opts.UploadDir
+	if uploadDir == "" {
+		uploadDir = "data/uploads"
+	}
+
+	// Protected static file serving for uploads (avatars & snapshots)
+	uploadAuth := UploadAuthMiddleware(tokenMaker, authUC)
+	apiUploads := r.Group("/api/uploads")
+	apiUploads.Use(uploadAuth)
+	apiUploads.Static("/", uploadDir)
+
+	uploads := r.Group("/uploads")
+	uploads.Use(uploadAuth)
+	uploads.Static("/", uploadDir)
 
 	// Public Auth endpoints
 	authGroup := r.Group("/auth")
@@ -62,7 +110,6 @@ func SetupRouter(handlers *Handlers, tokenMaker *token.TokenMaker, deviceUC *use
 	r.POST("/api/auth/logout", handlers.Auth.Logout)
 
 	// Protected Admin Routes (/api)
-	sessionRepo := handlers.Auth.authUC.SessionRepository()
 	adminAuth := AuthMiddleware(tokenMaker, sessionRepo)
 	api := r.Group("/api")
 	{

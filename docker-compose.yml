@@ -21,8 +21,8 @@ services:
     env_file:
       - ./.env
     volumes:
-      - server-data:/app/data         # Enrollment images & temporary uploads
-      - ./server/certs:/app/certs:ro   # TLS certificates
+      - ./server/backend/data:/app/data # Enrollment images & uploads (shared with host in dev)
+      - ./server/certs:/app/certs:ro     # TLS certificates
     depends_on:
       postgres:
         condition: service_healthy
@@ -68,7 +68,6 @@ services:
       - server
 
 volumes:
-  server-data:
   pg-data:
   caddy-data:
   caddy-config:

@@ -19,6 +19,7 @@ import (
 	"attendance-backend/internal/infrastructure/util/broker"
 	"attendance-backend/internal/infrastructure/util/ratelimit"
 	"attendance-backend/internal/usecase"
+	"github.com/gin-gonic/gin"
 )
 
 func main() {
@@ -96,7 +97,14 @@ func run() error {
 	defer rateLimiter.Close()
 
 	// 7. Router Setup
-	router := deliveryhttp.SetupRouter(handlers, tokenMaker, deviceUC, rateLimiter)
+	if cfg.IsProd {
+		gin.SetMode(gin.ReleaseMode)
+	}
+	router := deliveryhttp.SetupRouterWithOptions(handlers, tokenMaker, deviceUC, deliveryhttp.RouterOptions{
+		Limiter:        rateLimiter,
+		AllowedOrigins: cfg.CORSAllowedOrigins,
+		TrustedProxies: cfg.TrustedProxies,
+	})
 
 	signalCtx, stopSignals := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stopSignals()
@@ -197,8 +205,10 @@ func run() error {
 
 	log.Printf("Server listening on :%s", cfg.Port)
 	server := &http.Server{
-		Addr:    ":" + cfg.Port,
-		Handler: router,
+		Addr:              ":" + cfg.Port,
+		Handler:           router,
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       120 * time.Second,
 	}
 	serverErrors := make(chan error, 1)
 	go func() {

@@ -45,6 +45,10 @@ func (uc *UserUseCase) GetByID(ctx context.Context, id string) (*entity.User, er
 }
 
 func (uc *UserUseCase) Create(ctx context.Context, adminID string, dto *UserDTO) (*entity.User, error) {
+	dto.EmployeeID = strings.TrimSpace(dto.EmployeeID)
+	if dto.EmployeeID == "" {
+		return nil, fmt.Errorf("%w: employee_id is required", entity.ErrInvalidInput)
+	}
 	if dto.Name == "" {
 		parts := []string{}
 		if dto.Title != "" {
@@ -109,6 +113,10 @@ func (uc *UserUseCase) Create(ctx context.Context, adminID string, dto *UserDTO)
 }
 
 func (uc *UserUseCase) Update(ctx context.Context, adminID, id string, dto *UserDTO) (*entity.User, error) {
+	dto.EmployeeID = strings.TrimSpace(dto.EmployeeID)
+	if dto.EmployeeID == "" {
+		return nil, fmt.Errorf("%w: employee_id is required", entity.ErrInvalidInput)
+	}
 	user, err := uc.userRepo.GetByID(ctx, id)
 	if err != nil {
 		return nil, err
@@ -159,6 +167,7 @@ func (uc *UserUseCase) Update(ctx context.Context, adminID, id string, dto *User
 		user.Status = "inactive"
 	}
 
+	user.PhotoURL = renameAvatarIfNeeded(user.PhotoURL, user.ID, user.EmployeeID)
 	user.UpdatedAt = time.Now().UTC()
 
 	if err := uc.userRepo.Update(ctx, user); err != nil {
@@ -214,7 +223,8 @@ func (uc *UserUseCase) SaveEmbedding(ctx context.Context, adminID, userID string
 	if err == nil && user != nil {
 		latestV, _ := uc.userRepo.GetLatestVersion(ctx)
 		user.Version = latestV + 1
-		user.UpdatedAt = time.Now().UTC()
+		user.PhotoURL = renameAvatarIfNeeded(user.PhotoURL, user.ID, user.EmployeeID)
+	user.UpdatedAt = time.Now().UTC()
 		_ = uc.userRepo.Update(ctx, user)
 	}
 

@@ -4,8 +4,6 @@ import (
 	"context"
 	"encoding/base64"
 	"fmt"
-	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -265,11 +263,8 @@ func (uc *SyncUseCase) SaveKioskEnrollment(ctx context.Context, deviceID string,
 
 	if dto.PhotoB64 != "" {
 		if rawPhoto, err := base64.StdEncoding.DecodeString(dto.PhotoB64); err == nil && len(rawPhoto) > 0 {
-			avatarDir := "data/uploads/avatars"
-			_ = os.MkdirAll(avatarDir, 0755)
-			avatarFilePath := filepath.Join(avatarDir, fmt.Sprintf("%s.jpg", user.ID))
-			if err := os.WriteFile(avatarFilePath, rawPhoto, 0644); err == nil {
-				user.PhotoURL = fmt.Sprintf("/api/uploads/avatars/%s.jpg", user.ID)
+			if photoURL, saveErr := saveAvatarFile(user.ID, user.EmployeeID, rawPhoto); saveErr == nil && photoURL != "" {
+				user.PhotoURL = photoURL
 				_ = uc.userRepo.Update(ctx, user)
 			}
 		}
