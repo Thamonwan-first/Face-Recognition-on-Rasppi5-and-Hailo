@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -350,4 +351,49 @@ func (h *DeviceHandler) UpdateMode(c *gin.Context) {
 		})
 	}
 	c.JSON(http.StatusOK, gin.H{"status": "success", "mode": req.Mode})
+}
+
+func (h *DeviceHandler) Metrics(c *gin.Context) {
+	id := c.Param("id")
+	ctx := c.Request.Context()
+
+	var (
+		resp *usecase.DeviceMetricsResponse
+		err  error
+	)
+
+	if dateStr := strings.TrimSpace(c.Query("date")); dateStr != "" {
+		resp, err = h.deviceUC.GetMetricsForDate(ctx, id, dateStr)
+	} else if c.Query("view") == "daily" || strings.TrimSpace(c.Query("days")) != "" {
+		days := 7
+		if rawDays := strings.TrimSpace(c.Query("days")); rawDays != "" {
+			if parsed, parseErr := strconv.Atoi(rawDays); parseErr == nil {
+				days = parsed
+			}
+		}
+		resp, err = h.deviceUC.GetDailyMetrics(ctx, id, days)
+	} else {
+		hours := 24
+		if raw := strings.TrimSpace(c.Query("hours")); raw != "" {
+			if parsed, parseErr := strconv.Atoi(raw); parseErr == nil {
+				hours = parsed
+			}
+		}
+		live := c.Query("live") == "1" || c.Query("live") == "true"
+		resp, err = h.deviceUC.GetMetrics(ctx, id, hours, live)
+	}
+
+	if err != nil {
+		if errors.Is(err, entity.ErrNotFound) {
+			c.JSON(http.StatusNotFound, gin.H{"error": "Device not found"})
+			return
+		}
+		if errors.Is(err, entity.ErrInvalidInput) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			return
+		}
+		respondInternalError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, resp)
 }

@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api';
 import StatusBadge from '../components/StatusBadge';
+import DeviceMetricsModal from '../components/DeviceMetricsModal';
 import { formatThaiDateTime } from '../utils/date';
 
 const INITIAL_DEVICE_FORM = {
@@ -23,6 +24,7 @@ export default function DevicesPage() {
   // Edit Device State
   const [showEditModal, setShowEditModal] = useState(false);
   const [editingDevice, setEditingDevice] = useState(null);
+  const [metricsDeviceId, setMetricsDeviceId] = useState(null);
   const [editFormData, setEditFormData] = useState({
     name: '',
     location: '',
@@ -36,6 +38,8 @@ export default function DevicesPage() {
     queryFn: () => api.get('/api/devices/status'),
     refetchInterval: 3000,
   });
+
+  const metricsDevice = devices?.find((d) => d.id === metricsDeviceId) || null;
 
   // Mutation: Register new device
   const registerMutation = useMutation({
@@ -220,7 +224,18 @@ export default function DevicesPage() {
               </li>
               <li>
                 <strong>อุณหภูมิ CPU:</strong>{' '}
-                {device.cpu_temp != null ? `${device.cpu_temp.toFixed(1)}°C` : '-'}
+                {device.cpu_temp != null ? (
+                  <span
+                    style={{
+                      fontWeight: 600,
+                      color: device.cpu_temp >= 80 ? '#dc2626' : device.cpu_temp >= 70 ? '#d97706' : 'inherit',
+                    }}
+                  >
+                    {device.cpu_temp.toFixed(1)}°C
+                  </span>
+                ) : (
+                  '-'
+                )}
               </li>
               <li>
                 <strong>อัตราเฟรมเรตกล้อง:</strong>{' '}
@@ -254,12 +269,36 @@ export default function DevicesPage() {
               </li>
             </ul>
 
-            <div style={{ borderTop: '1px solid var(--border-color, #e5e7eb)', paddingTop: '0.75rem', display: 'flex', justifyContent: 'flex-end', gap: '0.5rem' }}>
+            <div style={{ borderTop: '1px solid var(--border-color, #e5e7eb)', paddingTop: '0.75rem', display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: '0.4rem' }}>
               <button
                 type="button"
                 style={{
-                  fontSize: '0.82rem',
-                  padding: '0.4rem 0.85rem',
+                  fontSize: '0.78rem',
+                  padding: '0.4rem 0.45rem',
+                  borderRadius: '6px',
+                  border: '1px solid #bfdbfe',
+                  background: '#eff6ff',
+                  color: '#1d4ed8',
+                  outline: 'none',
+                  cursor: 'pointer',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  whiteSpace: 'nowrap',
+                  fontWeight: 500,
+                  transition: 'background-color 0.15s',
+                }}
+                onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = '#dbeafe')}
+                onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = '#eff6ff')}
+                onClick={() => setMetricsDeviceId(device.id)}
+              >
+                กราฟสถิติ
+              </button>
+              <button
+                type="button"
+                style={{
+                  fontSize: '0.78rem',
+                  padding: '0.4rem 0.45rem',
                   borderRadius: '6px',
                   border: '1px solid #cbd5e1',
                   background: '#ffffff',
@@ -268,7 +307,8 @@ export default function DevicesPage() {
                   cursor: 'pointer',
                   display: 'inline-flex',
                   alignItems: 'center',
-                  gap: '0.35rem',
+                  justifyContent: 'center',
+                  whiteSpace: 'nowrap',
                   fontWeight: 500,
                   transition: 'background-color 0.15s',
                 }}
@@ -281,15 +321,16 @@ export default function DevicesPage() {
               <button
                 className="btn btn-danger"
                 style={{
-                  fontSize: '0.82rem',
-                  padding: '0.4rem 0.85rem',
+                  fontSize: '0.78rem',
+                  padding: '0.4rem 0.45rem',
                   borderRadius: '6px',
                   border: 'none',
                   outline: 'none',
                   cursor: 'pointer',
                   display: 'inline-flex',
                   alignItems: 'center',
-                  gap: '0.35rem',
+                  justifyContent: 'center',
+                  whiteSpace: 'nowrap',
                   fontWeight: 500,
                 }}
                 disabled={deleteMutation.isPending}
@@ -638,6 +679,13 @@ export default function DevicesPage() {
             </form>
           </div>
         </div>
+      )}
+      {/* Modal: กราฟสถิติอุปกรณ์ */}
+      {metricsDevice && (
+        <DeviceMetricsModal
+          device={metricsDevice}
+          onClose={() => setMetricsDeviceId(null)}
+        />
       )}
     </div>
   );

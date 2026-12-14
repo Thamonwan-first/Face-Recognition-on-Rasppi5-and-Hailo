@@ -106,7 +106,10 @@ func (m *mockMeetingRepo) GetAttendee(ctx context.Context, meetingID string, use
 }
 
 type mockDeviceRepo struct {
-	devices []*entity.Device
+	devices      []*entity.Device
+	metrics      []*entity.DeviceMetricPoint
+	liveMetrics  []*entity.DeviceMetricPoint
+	dailyMetrics []*entity.DeviceDailyMetric
 }
 
 func (m *mockDeviceRepo) GetByID(ctx context.Context, id string) (*entity.Device, error) {
@@ -141,6 +144,33 @@ func (m *mockDeviceRepo) UpdateStatusAndIP(ctx context.Context, id string, statu
 	return nil
 }
 func (m *mockDeviceRepo) UpdateState(ctx context.Context, state *entity.DeviceState) error {
+	return nil
+}
+func (m *mockDeviceRepo) RecordMetricSample(ctx context.Context, deviceID string, sample *entity.DeviceMetricPoint, minInterval time.Duration) (bool, error) {
+	return false, nil
+}
+func (m *mockDeviceRepo) ListMetrics(ctx context.Context, deviceID string, since time.Time, limit int) ([]*entity.DeviceMetricPoint, error) {
+	return m.metrics, nil
+}
+func (m *mockDeviceRepo) ListMetricsBetween(ctx context.Context, deviceID string, from, to time.Time, limit int) ([]*entity.DeviceMetricPoint, error) {
+	out := make([]*entity.DeviceMetricPoint, 0)
+	for _, p := range m.metrics {
+		if !p.RecordedAt.Before(from) && p.RecordedAt.Before(to) {
+			out = append(out, p)
+		}
+	}
+	return out, nil
+}
+func (m *mockDeviceRepo) ListDailyMetrics(ctx context.Context, deviceID string, since time.Time) ([]*entity.DeviceDailyMetric, error) {
+	return m.dailyMetrics, nil
+}
+func (m *mockDeviceRepo) ListLiveMetrics(ctx context.Context, deviceID string) ([]*entity.DeviceMetricPoint, error) {
+	if m.liveMetrics != nil {
+		return m.liveMetrics, nil
+	}
+	return m.metrics, nil
+}
+func (m *mockDeviceRepo) PruneMetricsBefore(ctx context.Context, cutoff time.Time) error {
 	return nil
 }
 func (m *mockDeviceRepo) UpdateMode(ctx context.Context, id string, mode string) error {

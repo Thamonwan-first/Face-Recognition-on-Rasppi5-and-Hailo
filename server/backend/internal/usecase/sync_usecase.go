@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"fmt"
+	"log"
 	"strings"
 	"time"
 
@@ -98,6 +99,8 @@ type HeartbeatDTO struct {
 	IPAddress      string   `json:"ip_address"`
 }
 
+const DeviceMetricSampleInterval = 1 * time.Minute
+
 func (uc *SyncUseCase) Heartbeat(ctx context.Context, deviceID string, dto *HeartbeatDTO) error {
 	now := time.Now().UTC()
 	_ = uc.deviceRepo.UpdateStatusAndIP(ctx, deviceID, "online", dto.IPAddress, now)
@@ -112,7 +115,21 @@ func (uc *SyncUseCase) Heartbeat(ctx context.Context, deviceID string, dto *Hear
 		OutboxPending:  dto.OutboxPending,
 		UpdatedAt:      now,
 	}
-	return uc.deviceRepo.UpdateState(ctx, state)
+	if err := uc.deviceRepo.UpdateState(ctx, state); err != nil {
+		return err
+	}
+
+	if dto.CPUTemp != nil || dto.FPS != nil {
+		if _, err := uc.deviceRepo.RecordMetricSample(ctx, deviceID, &entity.DeviceMetricPoint{
+			CPUTemp:       dto.CPUTemp,
+			FPS:           dto.FPS,
+			OutboxPending: dto.OutboxPending,
+			RecordedAt:    now,
+		}, DeviceMetricSampleInterval); err != nil {
+			log.Printf("Failed recording device metrics sample for %s: %v", deviceID, err)
+		}
+	}
+	return nil
 }
 
 type UserSyncItem struct {

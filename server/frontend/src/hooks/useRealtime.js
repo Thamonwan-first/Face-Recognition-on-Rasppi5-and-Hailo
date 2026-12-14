@@ -85,10 +85,29 @@ export function useRealtime() {
           const events = buffer.split('\n\n');
           buffer = events.pop() || '';
           for (const eventText of events) {
-            const eventName = eventText.split('\n')
+            const lines = eventText.split('\n');
+            const eventName = lines
               .find((line) => line.startsWith('event:'))
               ?.slice(6).trim();
-            if (eventName) invalidateEvent(eventName);
+            if (eventName) {
+              invalidateEvent(eventName);
+              if (eventName === 'device') {
+                const dataRaw = lines
+                  .filter((line) => line.startsWith('data:'))
+                  .map((line) => line.slice(5).trim())
+                  .join('\n');
+                if (dataRaw) {
+                  try {
+                    const payload = JSON.parse(dataRaw);
+                    if (payload?.device_id && (payload.cpu_temp !== undefined || payload.fps !== undefined)) {
+                      window.dispatchEvent(new CustomEvent('device:metrics', { detail: payload }));
+                    }
+                  } catch {
+                    // ignore malformed SSE JSON payload
+                  }
+                }
+              }
+            }
           }
         }
       } finally {

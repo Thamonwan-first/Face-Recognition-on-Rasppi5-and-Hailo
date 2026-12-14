@@ -32,3 +32,19 @@ type DeviceState struct {
 	OutboxPending  int       `json:"outbox_pending"`
 	UpdatedAt      time.Time `json:"updated_at"`
 }
+
+type DeviceMetricPoint struct {
+	CPUTemp       *float64  `json:"cpu_temp"`
+	FPS           *float64  `json:"fps"`
+	OutboxPending int       `json:"outbox_pending"`
+	RecordedAt    time.Time `json:"recorded_at"`
+}
+
+type DeviceDailyMetric struct {
+	Date       string   `json:"date"`
+	Count      int      `json:"count"`
+	AvgCPUTemp *float64 `json:"avg_cpu_temp"`
+	MaxCPUTemp *float64 `json:"max_cpu_temp"`
+	AvgFPS     *float64 `json:"avg_fps"`
+	MinFPS     *float64 `json:"min_fps"`
+}
