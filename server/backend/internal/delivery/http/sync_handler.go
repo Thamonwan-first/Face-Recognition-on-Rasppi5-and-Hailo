@@ -128,9 +128,13 @@ func (h *SyncHandler) Heartbeat(c *gin.Context) {
 		h.broker.Publish(broker.Event{
 			Type: "device",
 			Payload: gin.H{
-				"device_id":  device.ID,
-				"status":     "online",
-				"ip_address": dto.IPAddress,
+				"device_id":      device.ID,
+				"status":         "online",
+				"ip_address":     dto.IPAddress,
+				"cpu_temp":       dto.CPUTemp,
+				"fps":            dto.FPS,
+				"outbox_pending": dto.OutboxPending,
+				"recorded_at":    time.Now().UTC().Format(time.RFC3339),
 			},
 		})
 	}

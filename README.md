@@ -192,8 +192,9 @@ source venv/bin/activate
 pip install -r requirements.txt
 pip install opencv-python
 
-# 3. เตรียมไฟล์คอนฟิก
-cp .env.example .env
+# 3. เตรียมไฟล์คอนฟิก (เลือกใช้ config.yaml หรือสร้าง .env ไฟล์เดียวสำหรับค่าเชื่อมต่อ)
+cp config.example.yaml config.yaml
+# หรือสร้าง .env เพื่อกำหนด DEVICE_ID, SERVER_URL, API_KEY (ค่าใน .env จะทับ config.yaml อัตโนมัติ)
 
 # 4. รันชุดทดสอบเบื้องต้นของฝั่ง Kiosk (ถ้าติดตั้ง pytest แล้ว)
 pytest
@@ -208,11 +209,23 @@ python main.py
 
 ### ข. การรันบน Raspberry Pi 5 + Hailo-8 (ฮาร์ดแวร์จริง)
 
-> **ข้อกำหนดเบื้องต้น:**  
-> ติดตั้งแพ็กเกจระบบ Hailo และ Picamera2 บน Raspberry Pi OS Bookworm:
-> ```bash
-> sudo apt update && sudo apt install -y hailo-all python3-picamera2
-> ```
+> **1. เตรียมไดรเวอร์ฮาร์ดแวร์ (Hailo-8, กล้อง CSI และจอสัมผัส DSI) บน Raspberry Pi OS Bookworm 64-bit:**
+> 1. **ติดตั้งแพ็กเกจไดรเวอร์กล้องและ Hailo NPU** จากนั้นรีบูตเครื่อง:
+>    ```bash
+>    sudo apt update && sudo apt install -y hailo-all python3-picamera2
+>    ```
+> 2. **ตรวจสอบค่า `/boot/firmware/config.txt`** (ปกติ Bookworm เปิด `auto_detect` มาให้แล้ว):
+>    - **กล้อง Camera Module 3:** ตรวจสอบว่ามี `camera_auto_detect=1`
+>    - **จอ Raspberry Pi Touch Display 7" (DSI):** ตรวจสอบว่ามี `display_auto_detect=1` *(บน Bookworm ไม่ใช้ `display_rotate` / `lcd_rotate` ใน `config.txt` แล้ว)*
+>    - **AI HAT+ (PCIe Gen 3):** เปิดความเร็ว PCIe Gen 3 เพื่อประสิทธิภาพเต็ม 26 TOPS ผ่าน `sudo raspi-config` → `Advanced Options` → `PCIe Speed` (หรือเพิ่ม `dtparam=pciex1_gen=3`) แล้ว `sudo reboot`
+> 3. **ตั้งค่าจอแนวตั้ง (480×800) และสลับเป็น X11 (สำหรับ Kiosk Service):**
+>    - สคริปต์ [install_service.sh](kiosk/scripts/install_service.sh) รัน PyQt5 ด้วย `QT_QPA_PLATFORM=xcb` (`DISPLAY=:0`) จึงแนะนำให้สลับจาก Wayland เป็น **X11** ผ่าน `sudo raspi-config` → `Advanced Options` → `Wayland` → `X11` แล้วรีบูต
+>    - หมุนจอเป็นแนวตั้งผ่านเมนู **Preferences → Screen Configuration** → คลิกขวาที่ `DSI-1` → **Orientation** → เลือก `Left` หรือ `Right` (ให้ได้ขนาด `480×800`) และผูก Touchscreen ให้ตรงกับจอ `DSI-1`
+> 4. **ทดสอบว่าฮาร์ดแวร์พร้อมใช้งานก่อนรัน Kiosk:**
+>    ```bash
+>    hailortcli fw-control identify   # ต้องมองเห็นชิป Hailo-8
+>    rpicam-hello --list-cameras     # ต้องมองเห็น IMX708 (Camera Module 3)
+>    ```
 
 ```bash
 cd kiosk
@@ -225,8 +238,9 @@ chmod +x scripts/setup.sh
 chmod +x scripts/download_models.sh
 ./scripts/download_models.sh
 
-# 3. ตั้งค่าคอนฟิก Kiosk
-nano .env
+# 3. ตั้งค่าคอนฟิก Kiosk (เลือกแก้ไฟล์เดียว: .env จากหน้า Dashboard หรือ config.yaml)
+cp config.example.yaml config.yaml   # สำหรับปรับค่ากล้อง/AI หากต้องการ
+nano .env                            # วาง DEVICE_ID, SERVER_URL, API_KEY (ทับค่าใน config.yaml อัตโนมัติ)
 
 # 4. รันโปรแกรมหลักของ Kiosk เพื่อใช้งานจริงด้วยชิป Hailo-8 และกล้อง Camera Module 3
 source venv/bin/activate
@@ -263,7 +277,7 @@ openssl rand -hex 32   # รัน 2 ครั้งเพื่อสร้า�
   - `TRUSTED_PROXIES`: ค่าเริ่มต้นรับเฉพาะ loopback/Docker bridge (`127.0.0.1/32,::1/128,172.16.0.0/12`) หรือกำหนดเป็น `none` เพื่อปิดการเชื่อ proxy header
   - `DB_SSLMODE`: ค่าเริ่มต้น `disable` (ใช้ภายใน Docker network); เปลี่ยนเป็น `require` หรือ `verify-full` หากฐานข้อมูลอยู่คนละเครื่อง
 
-> **หมายเหตุ (กรณีรัน Go Backend นอก Docker):** หากสั่ง `go run main.go` ใน `server/backend` โดยตรง ต้องโหลด `.env` เข้า shell ก่อนเพราะโปรแกรมไม่ได้อ่านไฟล์ `.env` เอง (`set -a && source ../../.env && set +a`) และต้องตั้ง `DB_HOST`, `DB_USER`, `DB_PASSWORD`, `DB_NAME`, `JWT_SECRET`, `ADMIN_DEFAULT_PASSWORD` (หรือ `DATABASE_URL`) ให้ครบ
+> **หมายเหตุ (กรณีรัน Go Backend นอก Docker):** หากสั่ง `go run main.go` ใน `server/backend` โดยตรง ต้องโหลด `.env` เข้า shell ก่อนเพราะโปรแกรมไม่ได้อ่านไฟล์ `.env` เอง (`set -a && source ../../.env && set +a`) และต้องตั้ง `DB_HOST`, `DB_USER`, `DB_PASSWORD`, `DB_NAME`, `JWT_SECRET`, `ADMIN_DEFAULT_PASSWORD` (หรือ `DATABASE_URL`) ให้ครบ โดย Backend จะเปิดรับ HTTP ที่พอร์ต `8443` โดยตรง (`http://<SERVER_IP>:8443`)
 
 #### 3. ตั้งค่า Domain และ HTTPS ใน [Caddyfile](Caddyfile)
 - **กรณีมีโดเมนจริง (แนะนำสำหรับ Production):** แก้ [Caddyfile](Caddyfile) เป็นโดเมนของคุณเพื่อให้ Caddy ออกใบรับรอง Let's Encrypt HTTPS และ redirect HTTP → HTTPS ให้อัตโนมัติ (ต้องเปิดพอร์ต `80` และ `443` เข้าเครื่อง):
@@ -304,11 +318,14 @@ docker compose -f docker-compose.prod.yml down
 
 #### 5. เชื่อมต่อตู้ Kiosk (Raspberry Pi 5) เข้า Server
 1. เปิด Dashboard ที่ `https://<โดเมนของคุณ>` (หรือ `http://localhost` ใน Dev) และล็อกอินด้วย `admin` + `ADMIN_DEFAULT_PASSWORD`
-2. ไปที่หน้า **รายการอุปกรณ์** → เพิ่มตู้ Kiosk เพื่อรับ `API_KEY` (สามารถคัดลอกค่า `kiosk/.env` จากหน้าเว็บได้ทันที)
-3. ที่เครื่อง Kiosk แก้ไข `kiosk/.env`:
-   - `SERVER_URL`: ชี้ผ่าน Caddy (เช่น `https://attendance.example.com` หรือ `http://<SERVER_IP>` ไม่ต้องใส่ `:8443`)
-   - `DEVICE_ID`: ตั้งไม่ซ้ำกันในแต่ละตู้ และใส่ `API_KEY`
-   - `CA_CERT`: ระบุ path ของไฟล์ CA cert หากใช้ HTTPS ภายในองค์กร (โค้ด Kiosk เปิดตรวจ SSL `SSL_VERIFY=true` เป็นค่าเริ่มต้น; ใช้ `SSL_VERIFY=false` เฉพาะตอนทดสอบ self-signed)
+2. ไปที่หน้า **รายการอุปกรณ์** → กด **+ ลงทะเบียนอุปกรณ์ใหม่** เพื่อรับ `API_KEY` (สามารถคัดลอกค่า `kiosk/.env` จากหน้าเว็บได้ทันที)
+3. ที่เครื่อง Kiosk ตั้งค่าการเชื่อมต่อได้ใน **ไฟล์เดียว** (ตาม [config.py](kiosk/config.py) ค่าใน `kiosk/.env` / environment จะทับค่าใน `kiosk/config.yaml` อัตโนมัติ):
+   - **แบบที่ 1 (แนะนำ):** วาง `DEVICE_ID`, `SERVER_URL`, `API_KEY` ลงใน `kiosk/.env` ไฟล์เดียว (โหลดอัตโนมัติทั้งตอนรัน `python main.py` และ `attendance-kiosk.service`)
+   - **แบบที่ 2:** หากไม่ใช้ `kiosk/.env` ให้ตั้ง `device.id`, `server.url`, `server.api_key` ใน `kiosk/config.yaml` (`cp config.example.yaml config.yaml`) แทน (ต้องแน่ใจว่าไม่มีไฟล์ `kiosk/.env` ทับอยู่)
+   - **`SERVER_URL`:**
+     - หากรันผ่าน Docker + Caddy: ใช้ `https://attendance.example.com` หรือ `http://<SERVER_IP>` (ไม่ต้องใส่ `:8443`)
+     - หากรัน `go run main.go` โดยตรงนอก Docker: ใช้ `http://<SERVER_IP>:8443`
+   - **`CA_CERT` / `SSL_VERIFY`:** ระบุ path ของไฟล์ CA cert หากใช้ HTTPS ภายในองค์กร (โค้ด Kiosk เปิดตรวจ SSL `SSL_VERIFY=true` เป็นค่าเริ่มต้น; ใช้ `SSL_VERIFY=false` เฉพาะตอนทดสอบ self-signed)
 4. **สำคัญ (ถ้าย้าย Kiosk จากเครื่องทดสอบเดิมมาต่อ Server ใหม่ที่เริ่มข้อมูลใหม่):** ให้ลบแคชเดิมบน Pi 5 ก่อนเปิดโปรแกรม เพื่อป้องกันไม่ให้ `face_embedding` ชุดเก่าปะปนกับฐานข้อมูลใหม่:
 ```bash
 rm -f kiosk/data/kiosk.db* kiosk/data/avatars/*

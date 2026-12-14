@@ -30,6 +30,14 @@ func TestInitialSchemaMigrationPreservesExistingData(t *testing.T) {
 	if !strings.Contains(sql, "CREATE TABLE IF NOT EXISTS") {
 		t.Error("initial schema migration should create missing tables without replacing existing ones")
 	}
+
+	if len(migrations) < 2 || migrations[1].version != 2 || migrations[1].name != "device_metrics_history" {
+		t.Fatalf("expected second migration 0002_device_metrics_history, got %+v", migrations)
+	}
+	metricsSQL := strings.ToUpper(migrations[1].sql)
+	if !strings.Contains(metricsSQL, "CREATE TABLE IF NOT EXISTS DEVICE_METRICS_HISTORY") {
+		t.Error("second migration should create device_metrics_history safely")
+	}
 }
 
 func TestLoadSchemaMigrationsReturnsOrderedVersions(t *testing.T) {
@@ -126,11 +134,15 @@ func TestRunMigrationsAgainstPostgres(t *testing.T) {
 		t.Errorf("new permissions column default = %q, want %q", permissions, `["*"]`)
 	}
 
+	migrations, err := loadSchemaMigrations()
+	if err != nil {
+		t.Fatalf("load schema migrations: %v", err)
+	}
 	var appliedMigrations int
 	if err := db.QueryRow("SELECT COUNT(*) FROM schema_migrations").Scan(&appliedMigrations); err != nil {
 		t.Fatalf("count applied migrations: %v", err)
 	}
-	if appliedMigrations != 1 {
-		t.Errorf("recorded migrations = %d, want 1 after rerunning migrations", appliedMigrations)
+	if appliedMigrations != len(migrations) {
+		t.Errorf("recorded migrations = %d, want %d after rerunning migrations", appliedMigrations, len(migrations))
 	}
 }

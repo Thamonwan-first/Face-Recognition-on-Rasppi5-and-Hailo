@@ -38,6 +38,12 @@ type DeviceRepository interface {
 	UpdateIPAddress(ctx context.Context, id string, ip string) error
 	UpdateStatusAndIP(ctx context.Context, id string, status string, ip string, lastSeen time.Time) error
 	UpdateState(ctx context.Context, state *entity.DeviceState) error
+	RecordMetricSample(ctx context.Context, deviceID string, sample *entity.DeviceMetricPoint, minInterval time.Duration) (bool, error)
+	ListMetrics(ctx context.Context, deviceID string, since time.Time, limit int) ([]*entity.DeviceMetricPoint, error)
+	ListMetricsBetween(ctx context.Context, deviceID string, from, to time.Time, limit int) ([]*entity.DeviceMetricPoint, error)
+	ListDailyMetrics(ctx context.Context, deviceID string, since time.Time) ([]*entity.DeviceDailyMetric, error)
+	ListLiveMetrics(ctx context.Context, deviceID string) ([]*entity.DeviceMetricPoint, error)
+	PruneMetricsBefore(ctx context.Context, cutoff time.Time) error
 	UpdateMode(ctx context.Context, id string, mode string) error
 	Delete(ctx context.Context, id string) error
 }

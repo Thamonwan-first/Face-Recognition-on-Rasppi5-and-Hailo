@@ -155,6 +155,7 @@ func SetupRouterWithOptions(handlers *Handlers, tokenMaker *token.TokenMaker, de
 		{
 			devices.GET("", handlers.Device.List)
 			devices.GET("/status", handlers.Device.List)
+			devices.GET("/:id/metrics", handlers.Device.Metrics)
 			devices.POST("", handlers.Device.Register)
 			devices.PUT("/:id", handlers.Device.Update)
 			devices.PUT("/:id/mode", handlers.Device.UpdateMode)

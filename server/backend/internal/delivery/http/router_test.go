@@ -165,7 +165,8 @@ func (m *mockAdminRepo) Delete(ctx context.Context, id string) error {
 }
 
 type mockDeviceRepo struct {
-	device *entity.Device
+	device  *entity.Device
+	metrics []*entity.DeviceMetricPoint
 }
 
 func (m *mockDeviceRepo) GetByID(ctx context.Context, id string) (*entity.Device, error) {
@@ -215,6 +216,100 @@ func (m *mockDeviceRepo) UpdateStatusAndIP(ctx context.Context, id string, statu
 }
 
 func (m *mockDeviceRepo) UpdateState(ctx context.Context, state *entity.DeviceState) error {
+	return nil
+}
+
+func (m *mockDeviceRepo) RecordMetricSample(ctx context.Context, deviceID string, sample *entity.DeviceMetricPoint, minInterval time.Duration) (bool, error) {
+	if sample == nil {
+		return false, nil
+	}
+	if n := len(m.metrics); n > 0 && sample.RecordedAt.Sub(m.metrics[n-1].RecordedAt) <= minInterval {
+		return false, nil
+	}
+	cp := *sample
+	m.metrics = append(m.metrics, &cp)
+	return true, nil
+}
+
+func (m *mockDeviceRepo) ListMetrics(ctx context.Context, deviceID string, since time.Time, limit int) ([]*entity.DeviceMetricPoint, error) {
+	out := make([]*entity.DeviceMetricPoint, 0)
+	for _, p := range m.metrics {
+		if !p.RecordedAt.Before(since) {
+			cp := *p
+			out = append(out, &cp)
+		}
+	}
+	return out, nil
+}
+
+func (m *mockDeviceRepo) ListMetricsBetween(ctx context.Context, deviceID string, from, to time.Time, limit int) ([]*entity.DeviceMetricPoint, error) {
+	out := make([]*entity.DeviceMetricPoint, 0)
+	for _, p := range m.metrics {
+		if !p.RecordedAt.Before(from) && p.RecordedAt.Before(to) {
+			cp := *p
+			out = append(out, &cp)
+		}
+	}
+	return out, nil
+}
+
+func (m *mockDeviceRepo) ListDailyMetrics(ctx context.Context, deviceID string, since time.Time) ([]*entity.DeviceDailyMetric, error) {
+	bangkokLoc := time.FixedZone("Asia/Bangkok", 7*3600)
+	byDay := make(map[string][]*entity.DeviceMetricPoint)
+	for _, p := range m.metrics {
+		if p.RecordedAt.Before(since) {
+			continue
+		}
+		day := p.RecordedAt.In(bangkokLoc).Format("2006-01-02")
+		byDay[day] = append(byDay[day], p)
+	}
+	out := make([]*entity.DeviceDailyMetric, 0, len(byDay))
+	for day, pts := range byDay {
+		var tempSum, fpsSum float64
+		var tempN, fpsN int
+		var maxTemp, minFPS *float64
+		for _, p := range pts {
+			if p.CPUTemp != nil {
+				tempSum += *p.CPUTemp
+				tempN++
+				if maxTemp == nil || *p.CPUTemp > *maxTemp {
+					v := *p.CPUTemp
+					maxTemp = &v
+				}
+			}
+			if p.FPS != nil {
+				fpsSum += *p.FPS
+				fpsN++
+				if minFPS == nil || *p.FPS < *minFPS {
+					v := *p.FPS
+					minFPS = &v
+				}
+			}
+		}
+		item := &entity.DeviceDailyMetric{Date: day, Count: len(pts), MaxCPUTemp: maxTemp, MinFPS: minFPS}
+		if tempN > 0 {
+			v := tempSum / float64(tempN)
+			item.AvgCPUTemp = &v
+		}
+		if fpsN > 0 {
+			v := fpsSum / float64(fpsN)
+			item.AvgFPS = &v
+		}
+		out = append(out, item)
+	}
+	return out, nil
+}
+
+func (m *mockDeviceRepo) ListLiveMetrics(ctx context.Context, deviceID string) ([]*entity.DeviceMetricPoint, error) {
+	out := make([]*entity.DeviceMetricPoint, 0, len(m.metrics))
+	for _, p := range m.metrics {
+		cp := *p
+		out = append(out, &cp)
+	}
+	return out, nil
+}
+
+func (m *mockDeviceRepo) PruneMetricsBefore(ctx context.Context, cutoff time.Time) error {
 	return nil
 }
 
@@ -1096,5 +1191,151 @@ func TestHTTP_ProductionCORS(t *testing.T) {
 	respDisallowed.Body.Close()
 	if got := respDisallowed.Header.Get("Access-Control-Allow-Origin"); got != "" {
 		t.Fatalf("expected empty Access-Control-Allow-Origin for disallowed origin, got %q", got)
+	}
+}
+
+func TestHTTP_DeviceMetricsHistory(t *testing.T) {
+	ts := setupTestServer()
+	defer ts.Close()
+
+	// 1. Kiosk sends heartbeat with cpu_temp and fps
+	hbBody, _ := json.Marshal(map[string]any{
+		"applied_version": 1,
+		"cpu_temp":        54.6,
+		"fps":             24.8,
+		"outbox_pending":  2,
+	})
+	reqHB, _ := http.NewRequest("POST", ts.URL+"/sync/heartbeat", bytes.NewBuffer(hbBody))
+	reqHB.Header.Set("Content-Type", "application/json")
+	reqHB.Header.Set("X-API-Key", "changeme-generate-with-openssl-rand-hex-32")
+	respHB, err := http.DefaultClient.Do(reqHB)
+	if err != nil {
+		t.Fatalf("heartbeat request failed: %v", err)
+	}
+	respHB.Body.Close()
+	if respHB.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 on heartbeat, got %d", respHB.StatusCode)
+	}
+
+	// 2. Unauthenticated metrics request -> 401
+	respUnauth, err := http.Get(ts.URL + "/api/devices/kiosk-01/metrics?hours=24")
+	if err != nil {
+		t.Fatalf("unauth metrics request failed: %v", err)
+	}
+	respUnauth.Body.Close()
+	if respUnauth.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("expected 401 for unauth metrics, got %d", respUnauth.StatusCode)
+	}
+
+	// 3. Login as admin and query metrics
+	loginBody, _ := json.Marshal(map[string]string{
+		"username": "admin",
+		"password": "admin1234",
+	})
+	loginRespRaw, _ := http.Post(ts.URL+"/api/auth/login", "application/json", bytes.NewBuffer(loginBody))
+	var loginResp struct {
+		AccessToken string `json:"access_token"`
+	}
+	json.NewDecoder(loginRespRaw.Body).Decode(&loginResp)
+	loginRespRaw.Body.Close()
+
+	reqMetrics, _ := http.NewRequest("GET", ts.URL+"/api/devices/kiosk-01/metrics?hours=24&live=1", nil)
+	reqMetrics.Header.Set("Authorization", "Bearer "+loginResp.AccessToken)
+	respMetrics, err := http.DefaultClient.Do(reqMetrics)
+	if err != nil {
+		t.Fatalf("metrics request failed: %v", err)
+	}
+	defer respMetrics.Body.Close()
+	if respMetrics.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 for metrics, got %d", respMetrics.StatusCode)
+	}
+
+	var parsed struct {
+		DeviceID string `json:"device_id"`
+		Hours    int    `json:"hours"`
+		Points   []struct {
+			CPUTemp *float64 `json:"cpu_temp"`
+			FPS     *float64 `json:"fps"`
+		} `json:"points"`
+		Summary struct {
+			Count         int      `json:"count"`
+			LatestCPUTemp *float64 `json:"latest_cpu_temp"`
+			AvgFPS        *float64 `json:"avg_fps"`
+		} `json:"summary"`
+	}
+	if err := json.NewDecoder(respMetrics.Body).Decode(&parsed); err != nil {
+		t.Fatalf("decode metrics response: %v", err)
+	}
+	if parsed.DeviceID != "kiosk-01" || parsed.Hours != 24 {
+		t.Fatalf("unexpected metadata: %+v", parsed)
+	}
+	if len(parsed.Points) != 1 || parsed.Summary.Count != 1 {
+		t.Fatalf("expected 1 metric sample, got points=%d count=%d", len(parsed.Points), parsed.Summary.Count)
+	}
+	if parsed.Summary.LatestCPUTemp == nil || *parsed.Summary.LatestCPUTemp != 54.6 {
+		t.Fatalf("expected latest_cpu_temp 54.6, got %v", parsed.Summary.LatestCPUTemp)
+	}
+	if parsed.Summary.AvgFPS == nil || *parsed.Summary.AvgFPS != 24.8 {
+		t.Fatalf("expected avg_fps 24.8, got %v", parsed.Summary.AvgFPS)
+	}
+
+	// 4. Date & daily summary metrics endpoints
+	todayBKK := time.Now().In(time.FixedZone("Asia/Bangkok", 7*3600)).Format("2006-01-02")
+	reqDate, _ := http.NewRequest("GET", ts.URL+"/api/devices/kiosk-01/metrics?date="+todayBKK, nil)
+	reqDate.Header.Set("Authorization", "Bearer "+loginResp.AccessToken)
+	respDate, err := http.DefaultClient.Do(reqDate)
+	if err != nil {
+		t.Fatalf("date metrics request failed: %v", err)
+	}
+	defer respDate.Body.Close()
+	if respDate.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 for date metrics, got %d", respDate.StatusCode)
+	}
+
+	reqBadDate, _ := http.NewRequest("GET", ts.URL+"/api/devices/kiosk-01/metrics?date=not-a-date", nil)
+	reqBadDate.Header.Set("Authorization", "Bearer "+loginResp.AccessToken)
+	respBadDate, err := http.DefaultClient.Do(reqBadDate)
+	if err != nil {
+		t.Fatalf("bad date metrics request failed: %v", err)
+	}
+	respBadDate.Body.Close()
+	if respBadDate.StatusCode != http.StatusBadRequest {
+		t.Fatalf("expected 400 for invalid date metrics, got %d", respBadDate.StatusCode)
+	}
+
+	reqDaily, _ := http.NewRequest("GET", ts.URL+"/api/devices/kiosk-01/metrics?view=daily&days=7", nil)
+	reqDaily.Header.Set("Authorization", "Bearer "+loginResp.AccessToken)
+	respDaily, err := http.DefaultClient.Do(reqDaily)
+	if err != nil {
+		t.Fatalf("daily metrics request failed: %v", err)
+	}
+	defer respDaily.Body.Close()
+	if respDaily.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 for daily metrics, got %d", respDaily.StatusCode)
+	}
+	var parsedDaily struct {
+		Days  int `json:"days"`
+		Daily []struct {
+			Date  string `json:"date"`
+			Count int    `json:"count"`
+		} `json:"daily"`
+	}
+	if err := json.NewDecoder(respDaily.Body).Decode(&parsedDaily); err != nil {
+		t.Fatalf("decode daily metrics: %v", err)
+	}
+	if parsedDaily.Days != 7 || len(parsedDaily.Daily) != 1 || parsedDaily.Daily[0].Date != todayBKK {
+		t.Fatalf("unexpected daily metrics payload: %+v", parsedDaily)
+	}
+
+	// 5. Unknown device -> 404
+	reqMissing, _ := http.NewRequest("GET", ts.URL+"/api/devices/nonexistent/metrics", nil)
+	reqMissing.Header.Set("Authorization", "Bearer "+loginResp.AccessToken)
+	respMissing, err := http.DefaultClient.Do(reqMissing)
+	if err != nil {
+		t.Fatalf("missing device metrics failed: %v", err)
+	}
+	respMissing.Body.Close()
+	if respMissing.StatusCode != http.StatusNotFound {
+		t.Fatalf("expected 404 for unknown device, got %d", respMissing.StatusCode)
 	}
 }

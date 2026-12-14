@@ -179,18 +179,21 @@ func run() error {
 		}
 	}()
 
-	// 10. Background Cleanup: Remove source images from expired enrollment jobs.
+	// 10. Background Cleanup: Remove source images from expired enrollment jobs and old device metrics.
 	workers.Add(1)
 	go func() {
-		cleanupExpiredJobs := func() {
+		runCleanup := func() {
 			ctx, cancel := context.WithTimeout(workerCtx, 30*time.Second)
 			defer cancel()
 			if err := enrollmentUC.CleanupExpiredJobs(ctx); err != nil {
 				log.Printf("Failed cleaning expired enrollment images: %v", err)
 			}
+			if err := deviceUC.PruneOldMetrics(ctx, 30*24*time.Hour); err != nil {
+				log.Printf("Failed pruning old device metrics: %v", err)
+			}
 		}
 
-		cleanupExpiredJobs()
+		runCleanup()
 		ticker := time.NewTicker(5 * time.Minute)
 		defer ticker.Stop()
 		for {
@@ -198,7 +201,7 @@ func run() error {
 			case <-workerCtx.Done():
 				return
 			case <-ticker.C:
-				cleanupExpiredJobs()
+				runCleanup()
 			}
 		}
 	}()
